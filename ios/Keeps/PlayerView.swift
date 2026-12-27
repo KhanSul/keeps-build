@@ -6,7 +6,7 @@ struct PlayerView: View {
     @Environment(Player.self) private var player
     @Binding var open: Bool
     @State private var pull: CGFloat = 0
-    @State private var scrub: Double?
+    private let videos = Videos.shared
     @State private var top = true
 
     var body: some View {
@@ -17,10 +17,17 @@ struct PlayerView: View {
                     HStack {
                         Button { open = false } label: { Icon(name: "down") }.accessibilityLabel("Close player")
                         Spacer()
-                        if let id = t?.id { Button { Videos.shared.open = id } label: { Icon(name: "tv") }.accessibilityLabel("Video") }
+                        if let id = t?.id {
+                            let film = player.film != nil || (player.watching && (videos.arriving[id] != nil || videos.problems[id] != nil))
+                            SwiftUI.Picker("Song or video", selection: Binding(get: { film }, set: { player.watch($0) })) { Text("Song").tag(false); Text("Video").tag(true) }
+                                .pickerStyle(.segmented).labelsHidden().frame(width: 168)
+                        }
+                        Spacer()
                         AirPlay().frame(width: 44, height: 44).overlay { Glyph("airplay", 20).allowsHitTesting(false) }
                     }.padding(.horizontal, 10)
-                    Cover(id: t?.id, radius: 18).padding(.horizontal, 28).padding(.top, 6)
+                    // The video sits where the cover was, so nothing below it moves.
+                    Cover(id: t?.id, radius: 18).opacity(player.film == nil ? 1 : 0).overlay { saving(t) }.padding(.horizontal, 28).padding(.top, 6)
+                        .overlay { film.padding(.horizontal, 12) }
                 }
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -30,13 +37,7 @@ struct PlayerView: View {
                     Spacer()
                     if let id = t?.id { HeartButton(song: id, size: 26).frame(width: 56, height: 56) }
                 }.padding(.leading, 28).padding(.trailing, 16).padding(.top, 24)
-                VStack(spacing: 2) {
-                    Slider(value: Binding(get: { scrub ?? player.time }, set: { scrub = $0 }), in: 0...max(1, player.duration)) { editing in
-                        if !editing, let s = scrub { player.seek(s); scrub = nil }
-                    }.tint(Color.ink).accessibilityLabel("Position").accessibilityValue((scrub ?? player.time).clock)
-                    HStack { Text((scrub ?? player.time).clock); Spacer(); Text("-" + max(0, player.duration - (scrub ?? player.time)).clock) }
-                        .font(.keeps(13)).foregroundStyle(Color.soft)
-                }.padding(.horizontal, 28).padding(.top, 14)
+                Scrubber(tint: Color.ink).padding(.horizontal, 28).padding(.top, 14)
                 HStack {
                     Button { player.toggleShuffle() } label: { Icon(name: "shuffle") }.foregroundStyle(player.shuffled ? Color.ink : Color.soft)
                         .accessibilityLabel("Shuffle").accessibilityValue(player.shuffled ? "On" : "Off")
@@ -74,11 +75,64 @@ struct PlayerView: View {
         .offset(y: pull)
         .gesture(PullDown(on: top, moved: { pull = $0 }, ended: { if $0 > 110 { open = false } else { withAnimation(.snappy) { pull = 0 } } }))
         .accessibilityIdentifier("player")
+        // Turning the iPhone sideways opens the video large, and turning it back closes it.
+        .onAppear { UIDevice.current.beginGeneratingDeviceOrientationNotifications() }
+        .onDisappear { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            let o = UIDevice.current.orientation
+            if o.isLandscape, player.film != nil { videos.full = true } else if o == .portrait { videos.full = false }
+        }
+    }
+
+    @ViewBuilder private var film: some View {
+        // Only one place can show a video at a time.
+        if let f = player.film, !videos.full {
+            FilmView(film: f).aspectRatio(16 / 9, contentMode: .fit).background(.black).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 34, height: 34).background(.black.opacity(0.5), in: Circle()).padding(8)
+                }
+                .contentShape(Rectangle()).onTapGesture { videos.full = true }
+                .accessibilityElement().accessibilityLabel("Full screen").accessibilityAddTraits(.isButton)
+        }
+    }
+
+    /// Over the cover while the video is on its way. The song plays on.
+    @ViewBuilder private func saving(_ t: Track?) -> some View {
+        if let t, player.watching, player.film == nil, videos.arriving[t.id] != nil || videos.problems[t.id] != nil {
+            VStack(spacing: 12) {
+                if let p = videos.problems[t.id] {
+                    Text(p).multilineTextAlignment(.center)
+                    Button("Try again") { player.watch(true) }.font(.keeps(16, .bold)).underline()
+                } else {
+                    Text("Saving the video, \(Int((videos.arriving[t.id] ?? 0) * 100))%")
+                    ProgressView(value: videos.arriving[t.id] ?? 0).tint(.white).frame(width: 180)
+                }
+            }.font(.keeps(16, .medium)).foregroundStyle(.white).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
     }
 
     private func queue(_ places: Range<Int>) -> some View {
         ForEach(places, id: \.self) { i in
             if player.queue.indices.contains(i), let s = library.track(player.queue[i]) { SongRow(track: s, swipes: false) { player.jump(to: i) } }
+        }
+    }
+}
+
+/// Where the song is, and a way to go elsewhere in it.
+struct Scrubber: View {
+    @Environment(Player.self) private var player
+    let tint: Color
+    var moved: () -> Void = {}
+    @State private var scrub: Double?
+    var body: some View {
+        let now = scrub ?? player.time
+        VStack(spacing: 2) {
+            Slider(value: Binding(get: { now }, set: { scrub = $0; moved() }), in: 0...max(1, player.duration)) { editing in
+                if !editing, let s = scrub { player.seek(s); scrub = nil }
+            }.tint(tint).accessibilityLabel("Position").accessibilityValue(now.clock)
+            HStack { Text(now.clock); Spacer(); Text("-" + max(0, player.duration - now).clock) }.font(.keeps(13)).foregroundStyle(tint.opacity(0.65))
         }
     }
 }

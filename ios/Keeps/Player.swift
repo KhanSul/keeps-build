@@ -16,15 +16,26 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     var shuffled = false
     var repeating = Repeat.off
     var current: String? { queue.indices.contains(index) ? queue[index] : nil }
-    var duration: Double { audio?.duration ?? current.flatMap { Library.shared.track($0)?.duration } ?? 0 }
+    /// Set while the song's video plays in place of its audio file.
+    private(set) var film: AVPlayer?
+    /// Videos are shown in place of covers, for songs that have one saved.
+    private(set) var watching = false
+    /// The big player is up.
+    var open = false
+    var duration: Double { film != nil ? filmLength : audio?.duration ?? current.flatMap { Library.shared.track($0)?.duration } ?? 0 }
     /// Places in the queue in the order they come: after this song, then from the start again.
     var coming: (next: Range<Int>, again: Range<Int>) { queue.isEmpty ? (0..<0, 0..<0) : (index + 1..<queue.count, 0..<index) }
 
     @ObservationIgnored private var audio: AVAudioPlayer?
+    @ObservationIgnored private var filmLength = 0.0
     @ObservationIgnored private var original: [String] = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var counted = false
     @ObservationIgnored private var request = 0
+    /// The song being heard, for how long, and how much of that is written down.
+    @ObservationIgnored private var hearing: Track?
+    @ObservationIgnored private var heard = 0.0
+    @ObservationIgnored private var noted = 0.0
     @ObservationIgnored private var resumeAfterCall = false
 
     private override init() {
@@ -46,6 +57,10 @@ final class Player: NSObject, AVAudioPlayerDelegate {
                 else if self.resumeAfterCall, AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) { self.play() }
             }
         }
+        n.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated { if let self, let item, item === self.film?.currentItem { self.ended() } }
+        }
         n.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let why = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             // Headphones came out: go quiet, as every music app does.
@@ -63,6 +78,22 @@ final class Player: NSObject, AVAudioPlayerDelegate {
         if shuffled { queue = [first] + ids.filter { $0 != first }.shuffled(); index = 0 }
         else { queue = ids; index = ids.firstIndex(of: first) ?? 0 }
         Task { await load(autoplay: true) }
+    }
+
+    /// Goes from cover to video or back, at the same moment of the song. A video that is not here is saved first, while the song plays on.
+    func watch(_ on: Bool) {
+        watching = on
+        guard let id = current, let t = Library.shared.track(id) else { return }
+        if on, !Videos.shared.here.contains(id) { Videos.shared.save(t); return }
+        let go = playing || loading, at = time
+        if on != (film != nil) { Task { await load(autoplay: go, at: at) } }
+    }
+
+    /// Plays a song's video in the big player.
+    func watch(_ t: Track, among ids: [String]) {
+        watching = true; open = true
+        play(ids, from: t.id)
+        if !Videos.shared.here.contains(t.id) { Videos.shared.save(t) }
     }
 
     func playNext(_ id: String) {
@@ -94,23 +125,36 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     func toggle() { playing ? pause() : play() }
 
     func play() {
-        guard let audio else { Task { await load(autoplay: true, at: time) }; return }
+        guard film != nil || audio != nil else { Task { await load(autoplay: true, at: time) }; return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { Library.shared.say("Another app is using the sound"); return }
-        playing = audio.play()
+        if let film { film.play(); playing = true } else { playing = audio?.play() ?? false }
         tick(); startTimer(); info()
     }
 
-    func pause() { audio?.pause(); playing = false; timer?.invalidate(); tick(); info(); store() }
+    /// Writes down what was heard since the last time. Half a minute in total makes it a play, once.
+    private func note() {
+        if let t = hearing, heard - noted >= 5 {
+            Listening.shared.add(Listen(at: Date().timeIntervalSince1970, s: Int(heard - noted), t: t.title, a: t.artist, p: noted < 30 && heard >= 30)); noted = heard
+        }
+    }
+    private func fresh(_ t: Track?) { note(); hearing = t; heard = 0; noted = 0; counted = false }
 
-    func stop() { audio?.stop(); audio = nil; playing = false; loading = false; time = 0; timer?.invalidate(); info() }
+    func pause() { note(); audio?.pause(); film?.pause(); playing = false; timer?.invalidate(); tick(); info(); store() }
+
+    private func close() { audio?.stop(); audio = nil; film?.pause(); film = nil }
+
+    func stop() { fresh(nil); close(); playing = false; loading = false; time = 0; timer?.invalidate(); info() }
 
     /// Closes the file of a paused song, so it can be deleted. Playing again fetches it and goes on from the same place.
-    func letGo() { audio?.stop(); audio = nil; loading = false; store() }
+    func letGo() { close(); loading = false; store() }
 
-    func seek(_ t: Double) { time = min(max(0, t), max(0, duration - 0.3)); audio?.currentTime = time; info(); store() }
+    func seek(_ t: Double) {
+        time = min(max(0, t), max(0, duration - 0.3)); audio?.currentTime = time
+        film?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero); info(); store()
+    }
 
     func next(byHand: Bool = true) {
         guard !queue.isEmpty else { return }
@@ -129,12 +173,14 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     /// Plays the current song, fetching it from YouTube when it is not on the phone. Skips past songs it cannot reach.
     private func load(autoplay: Bool, at start: Double = 0) async {
         request += 1; let mine = request
-        audio?.stop(); audio = nil; counted = false; time = start; playing = false
+        note()
+        close(); time = start; playing = false
         let hold = UIApplication.shared.beginBackgroundTask()
         defer { UIApplication.shared.endBackgroundTask(hold) }
         var skipped = 0
         while let id = current, let t = Library.shared.track(id) {
-            if !Library.shared.isHere(id) {
+            let video = watching && Videos.shared.here.contains(id)
+            if !video, !Library.shared.isHere(id) {
                 loading = true; info()
                 let ok = await Library.shared.ensureHere(id)
                 guard mine == request else { return }
@@ -148,11 +194,22 @@ final class Player: NSObject, AVAudioPlayerDelegate {
                 }
             }
             do {
-                let a = try AVAudioPlayer(contentsOf: Files.audio(t))
-                a.delegate = self; a.prepareToPlay()
-                if start > 0, skipped == 0 { a.currentTime = min(start, max(0, a.duration - 1)) }
-                audio = a
+                if video {
+                    let asset = AVURLAsset(url: Videos.file(id)), length = try await asset.load(.duration).seconds
+                    let f = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                    f.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible   // the sound goes on with the screen locked
+                    if start > 0, skipped == 0 { await f.seek(to: CMTime(seconds: min(start, max(0, length - 1)), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                    guard mine == request else { return }
+                    filmLength = length; film = f
+                } else {
+                    let a = try AVAudioPlayer(contentsOf: Files.audio(t))
+                    a.delegate = self; a.prepareToPlay()
+                    if start > 0, skipped == 0 { a.currentTime = min(start, max(0, a.duration - 1)) }
+                    audio = a
+                }
+                if hearing?.id != t.id || start == 0 { fresh(t) }
             } catch {
+                guard mine == request else { return }
                 Library.shared.say("\(t.title) could not be played")
                 skipped += 1
                 if skipped >= queue.count { return }
@@ -171,21 +228,23 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully ok: Bool) {
         Task { @MainActor in
             guard p === self.audio else { return }
-            if self.repeating == .one { self.seek(0); self.play() } else { self.next(byHand: false) }
+            self.ended()
         }
     }
 
+    private func ended() { if repeating == .one { fresh(hearing); seek(0); play() } else { next(byHand: false) } }
+
     private func startTimer() {
         timer?.invalidate()
-        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if let self { if self.playing { self.heard += 0.5 }; self.tick() } } }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
 
     private func tick() {
-        guard let audio else { return }
-        time = audio.currentTime
+        guard let now = film?.currentTime().seconds ?? audio?.currentTime, now.isFinite else { return }
+        time = now
         // Half a song, or half a minute, counts as listening to it.
-        if playing, !counted, time > min(30, audio.duration / 2), let c = current { counted = true; Library.shared.played(c) }
+        if playing, !counted, time > min(30, duration / 2), let c = current { counted = true; Library.shared.played(c) }
         if playing, Int(time) % 10 == 0 { store() }
     }
 

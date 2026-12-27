@@ -24,6 +24,9 @@ enum Files {
     static func dropPhotos(except used: Set<String>) {
         for n in (try? FileManager.default.contentsOfDirectory(atPath: base.appending(path: "Covers").path)) ?? [] where n.hasPrefix("photo-") && !used.contains(n) { try? FileManager.default.removeItem(at: photo(n)) }
     }
+    /// Songs of a list that is being moved from Spotify.
+    static func move(_ id: UUID) -> URL { base.appending(path: "move-\(id).json") }
+    static func heard(_ name: String) -> URL { base.appending(path: "heard-\(name).json") }
     static var state: URL { base.appending(path: "state.json") }
     static var discover: URL { base.appending(path: "discover.json") }
     /// Track ids with a finished audio file.

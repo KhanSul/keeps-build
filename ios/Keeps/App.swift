@@ -86,7 +86,6 @@ struct Root: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var place = Place.home
     @State private var adding = false
-    @State private var open = false
 
     init() {
         let a = UITabBarItem.appearance()
@@ -97,6 +96,7 @@ struct Root: View {
 
     var body: some View {
         @Bindable var picker = picker
+        @Bindable var player = player
         ZStack {
             Color.ground.ignoresSafeArea()
             TabView(selection: $place) {
@@ -107,10 +107,10 @@ struct Root: View {
             }
             .tint(Color.ink)
             .sheet(isPresented: $picker.naming) { NewPlaylistView(song: picker.namingSong) }
-            .accessibilityHidden(open)
+            .accessibilityHidden(player.open)
             // Add is a button that happens to live in the bar: it opens over whatever is showing.
             .onChange(of: place) { old, new in if new == .add { place = old; adding = true } }
-            if open { PlayerView(open: $open).transition(still ? .opacity : .move(edge: .bottom)).zIndex(2) }
+            if player.open { PlayerView(open: $player.open).transition(still ? .opacity : .move(edge: .bottom)).zIndex(2) }
             PickerOverlay().zIndex(3)
             if let t = library.toast {
                 HStack(spacing: 14) {
@@ -123,9 +123,9 @@ struct Root: View {
             }
         }
         .ignoresSafeArea(.keyboard)
-        .animation(.snappy(duration: 0.32), value: open)
+        .animation(.snappy(duration: 0.32), value: player.open)
         .animation(.easeOut(duration: 0.18), value: library.toast)
-        .fullScreenCover(isPresented: Binding(get: { Videos.shared.open != nil }, set: { if !$0 { Videos.shared.open = nil } })) { if let id = Videos.shared.open { VideoView(id: id) } }
+        .fullScreenCover(isPresented: Binding(get: { Videos.shared.full }, set: { Videos.shared.full = $0 })) { VideoView() }
         .sheet(isPresented: $adding, onDismiss: { library.clearFinished(); library.offered = nil }) { AddView() }
     }
 
@@ -139,7 +139,7 @@ struct Root: View {
     @ViewBuilder private var mini: some View {
         if let id = player.current, let t = library.track(id) {
             HStack(spacing: 0) {
-                Button { open = true } label: {
+                Button { player.open = true } label: {
                     HStack(spacing: 11) {
                         Cover(id: id, radius: 8).frame(width: 40, height: 40)
                         VStack(alignment: .leading, spacing: 2) {

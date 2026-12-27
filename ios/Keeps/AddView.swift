@@ -110,13 +110,13 @@ struct AddingRow: View {
     @Environment(Library.self) private var library
     let adding: Adding
     var body: some View {
-        let done = library.finished(adding), list = adding.playlist.flatMap { library.playlist($0) }
-        let total = list?.songs.count ?? 0, left = library.left(adding)
-        let progress: Double? = list == nil && adding.trackId == nil ? library.finding[adding.id].map { Double($0.done) / Double(max(1, $0.of)) } : list == nil ? adding.trackId.flatMap { library.arriving[$0] } : Double(total - left) / Double(max(1, total))
+        let done = library.finished(adding), list = adding.playlist.flatMap { library.playlist($0) }, brought = library.brought(adding)
+        let total = brought?.count ?? 0, left = library.left(adding)
+        let progress: Double? = adding.next.map { Double(library.finding[adding.id]?.done ?? $0) / Double(max(1, adding.of ?? 1)) } ?? (brought == nil && adding.trackId == nil ? library.finding[adding.id].map { Double($0.done) / Double(max(1, $0.of)) } : brought == nil ? adding.trackId.flatMap { library.arriving[$0] } : Double(total - left) / Double(max(1, total)))
         let single = adding.single
-        let words = adding.problem ?? (single ? songWords(done, progress) : listWords(list, total, left))
+        let words = adding.problem ?? (single ? songWords(done, progress) : listWords(brought, total, left))
         HStack(spacing: 13) {
-            Group { if let list { ArtCover(art: list.art, radius: 8, side: 60) } else if let t = adding.trackId { Cover(id: t, radius: 8) } else { WebCover(url: adding.videoId.map { "https://i.ytimg.com/vi/\($0)/mqdefault.jpg" }) } }.frame(width: 60, height: 60)
+            Group { if let art = list?.art ?? (adding.list == Library.liked ? .favorites : nil) { ArtCover(art: art, radius: 8, side: 60) } else if let t = adding.trackId { Cover(id: t, radius: 8) } else { WebCover(url: adding.videoId.map { "https://i.ytimg.com/vi/\($0)/mqdefault.jpg" }) } }.frame(width: 60, height: 60)
             VStack(alignment: .leading, spacing: 4) {
                 Text(adding.title ?? (single ? "Copied link" : "Copied playlist")).font(.keeps(16, .medium)).lineLimit(2)
                 Text(words).font(.keeps(14)).foregroundStyle(Color.soft)
@@ -137,10 +137,11 @@ struct AddingRow: View {
         return progress > 0 ? "Saving, \(Int(progress * 100))%" : "Starting"
     }
 
-    private func listWords(_ list: Playlist?, _ total: Int, _ left: Int) -> String {
-        guard let list else { return library.finding[adding.id].map { "Finding the songs on YouTube, \($0.done) of \($0.of)" } ?? "Reading the playlist" }
+    private func listWords(_ songs: [String]?, _ total: Int, _ left: Int) -> String {
+        if let n = adding.next, let of = adding.of { return "Finding the songs on YouTube, \(library.finding[adding.id]?.done ?? n) of \(of). Keep Keeps open" }
+        guard let songs else { return library.finding[adding.id].map { "Finding the songs on YouTube, \($0.done) of \($0.of)" } ?? "Reading the playlist" }
         if left > 0 { return "\(total - left) of \(total.songs) saved" }
-        let lost = list.songs.filter { !library.isHere($0) }.count
+        let lost = songs.filter { !library.isHere($0) }.count
         if adding.cut == true {
             let more = "Spotify only shows the first \(Spotify.most) songs of a playlist. For the rest, put them in a second playlist."
             return "Saved, \(total.songs). " + (adding.missing.map { "Not on YouTube: " + $0.joined(separator: "; ") + ". " } ?? "") + more

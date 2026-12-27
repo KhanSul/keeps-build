@@ -30,6 +30,7 @@ final class Library {
     private(set) var resting: Date?
     @ObservationIgnored private var rests = 0
     @ObservationIgnored private var coverTask: Task<Void, Never>?
+    @ObservationIgnored private var oldCoverTask: Task<Void, Never>?
     @ObservationIgnored private var clipboard = -1
     @ObservationIgnored private var working = false
     @ObservationIgnored private var again = false
@@ -315,6 +316,24 @@ final class Library {
         push(Adding(title: title, list: list))
     }
 
+    static let liked = "liked:"
+    /// Moves songs known only by name, as many as there are. They are looked up on YouTube bit by bit, and Keeps goes on where it was after a restart.
+    func move(_ name: String, _ songs: [Item], favorites: Bool = false) {
+        let l = favorites ? Self.liked : "file:" + name
+        guard !songs.isEmpty, !saved.adding.contains(where: { $0.list == l && $0.next != nil }) else { return }
+        let a = Adding(title: name, list: l, next: 0, of: songs.count)
+        guard let d = try? JSONEncoder().encode(songs), (try? d.write(to: Files.move(a.id), options: .atomic)) != nil else { say("There is no space left on this iPhone"); return }
+        saved.adding.removeAll { $0.list == l }
+        push(a)
+    }
+    /// An album known by name. YouTube Music is asked which one it is first.
+    func move(album: Item) {
+        let l = "album:\(album.artist)\u{1}\(album.title)"
+        if !saved.adding.contains(where: { $0.list == l }) { push(Adding(title: album.title, list: l)) }
+    }
+    /// Whether names from Spotify are still being looked up. That needs Keeps open.
+    var moving: Bool { saved.adding.contains { $0.next != nil && $0.problem == nil } }
+
     func add(videoId v: String, title: String? = nil, artist: String? = nil) {
         if byID["yt_" + v] != nil {
             say("Already in your library")
@@ -335,7 +354,9 @@ final class Library {
     func retry(_ id: UUID) {
         guard let i = saved.adding.firstIndex(where: { $0.id == id }), saved.adding[i].problem != nil else { return }
         saved.adding[i].problem = nil
-        if let t = saved.adding[i].trackId { bring([t]) } else if let p = saved.adding[i].playlist { bring(playlist(p)?.songs ?? []) } else { changed(); Task { await self.step() } }
+        if saved.adding[i].next != nil { changed(); Task { await self.step() } }
+        else if saved.adding[i].list == Self.liked { bring(saved.likes) }
+        else if let t = saved.adding[i].trackId { bring([t]) } else if let p = saved.adding[i].playlist { bring(playlist(p)?.songs ?? []) } else { changed(); Task { await self.step() } }
     }
 
     func cancel(_ id: UUID) {
@@ -343,16 +364,19 @@ final class Library {
         saved.adding.removeAll { $0.id == id }
         if let t = a.trackId, !here.contains(t) { forget(t) }
         // Stops the rest of a playlist. Its songs stay listed and can be downloaded from the playlist later.
-        for t in a.playlist.flatMap({ playlist($0)?.songs }) ?? [] where !here.contains(t) { saved.wanted.remove(t); Downloads.shared.cancel(t); arriving[t] = nil }
+        if a.next != nil { try? FileManager.default.removeItem(at: Files.move(id)) }
+        for t in (a.list == Self.liked ? past(id)?.songs : brought(a)) ?? [] where !here.contains(t) { saved.wanted.remove(t); Downloads.shared.cancel(t); arriving[t] = nil }
         changed()
     }
 
     func finished(_ a: Adding) -> Bool {
-        if a.list != nil { return a.playlist != nil && left(a) == 0 }
+        if a.list != nil { return a.next == nil && brought(a) != nil && left(a) == 0 }
         return a.trackId.map { here.contains($0) } ?? false
     }
-    /// Songs of a playlist still on their way.
-    func left(_ a: Adding) -> Int { (a.playlist.flatMap { playlist($0)?.songs } ?? []).filter { saved.wanted.contains($0) }.count }
+    /// The songs of a list, once some are known. Liked songs from Spotify are in Favorites, not in a playlist.
+    func brought(_ a: Adding) -> [String]? { a.list == Self.liked ? (a.next == 0 ? nil : saved.likes) : a.playlist.flatMap { playlist($0)?.songs } }
+    /// Songs of a list still on their way.
+    func left(_ a: Adding) -> Int { (brought(a) ?? []).filter { saved.wanted.contains($0) }.count }
     func clearFinished() {
         // Decided first, removed second: reading `saved` while changing it stops the app.
         let done = Set(saved.adding.filter(finished).map(\.id))
@@ -407,9 +431,10 @@ final class Library {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        if oldCoverTask == nil, !UserDefaults.standard.bool(forKey: "spotifyCovers") { oldCoverTask = Task { await self.oldCovers(); self.oldCoverTask = nil } }
     }
 
-    func stop() { loop?.cancel(); loop = nil; saveNow() }
+    func stop() { loop?.cancel(); loop = nil; UIApplication.shared.isIdleTimerDisabled = false; saveNow() }
 
     /// One round: find out what new links are, then start downloads. Safe to call at any time.
     func step() async {
@@ -419,10 +444,13 @@ final class Library {
         defer { working = false; UIApplication.shared.endBackgroundTask(hold) }
         repeat {
             again = false
-            let new = saved.adding.filter { $0.trackId == nil && $0.playlist == nil && $0.problem == nil }
+            UIApplication.shared.isIdleTimerDisabled = moving && loop != nil   // the screen going dark would stop a move
+            let new = saved.adding.filter { $0.next == nil && $0.trackId == nil && $0.playlist == nil && $0.problem == nil && $0.list != Self.liked }
+            // One bit of one moved list per round, oldest first, so links and downloads get their turn in between.
+            let now = new.prefix(3) + saved.adding.filter { $0.next != nil && $0.problem == nil }.suffix(1)
             if (resting ?? .distantPast) > Date() { break }
-            await withTaskGroup(of: Void.self) { g in for a in new.prefix(4) { g.addTask { await self.identify(a) } } }
-            if new.count > 4, !offline { again = true }
+            await withTaskGroup(of: Void.self) { g in for a in now { g.addTask { await self.identify(a) } } }
+            if new.count > 3, !offline { again = true }
             await download()
         } while again
     }
@@ -435,6 +463,8 @@ final class Library {
                 let song = l.hasPrefix("soundcloud:") ? try await SoundCloud.song(String(l.dropFirst(11))) : try await Spotify.page(String(l.dropFirst(8))).songs.first
                 guard let want = song, let got = try await YouTubeClient.shared.match(want) else { throw Trouble(text: "YouTube does not have this song.", final: true) }
                 v = got.videoId
+            } else if a.next != nil { try await carry(a); changed(); return
+            } else if let l = a.list, l.hasPrefix("album:") { try await name(a, l); changed(); return
             } else if let l = a.list { try await unpack(a, l); changed(); return }
             if v == nil, let q = a.query { v = try await YouTubeClient.shared.search(q).first?.videoId }
             guard let v else { throw Trouble(text: "Nothing found on YouTube.", final: true) }
@@ -463,9 +493,9 @@ final class Library {
 
     /// Turns a YouTube playlist into one here. Its list already has every name and length, so no song needs a question of its own.
     private func unpack(_ a: Adding, _ l: String) async throws {
-        var lost: [String] = []
+        var lost: [String] = [], cover: String?
         let got: YouTubeClient.List
-        if l.hasPrefix("spotify:") { (got, lost) = try await translate(a, String(l.dropFirst(8))) } else { got = try await YouTubeClient.shared.list(l) }
+        if l.hasPrefix("spotify:") { (got, lost, cover) = try await translate(a, String(l.dropFirst(8))) } else { got = try await YouTubeClient.shared.list(l) }
         offline = false
         guard let i = saved.adding.firstIndex(where: { $0.id == a.id }) else { return }
         let now = Date().timeIntervalSince1970
@@ -476,6 +506,7 @@ final class Library {
             // A little apart in time, so "newest first" keeps the playlist's own order.
             if byID["yt_" + v] == nil { fresh.append("yt_" + v); insert(Track(id: "yt_" + v, title: item.title, artist: item.artist, duration: item.duration ?? 0, size: 0, videoId: v, added: now - Double(n) / 1000, art: item.art)) }
         }
+        var first: Item?
         if let p = saved.playlists.firstIndex(where: { $0.source == l }) {
             let have = Set(saved.playlists[p].songs)
             saved.playlists[p].songs += ids.filter { !have.contains($0) }
@@ -483,41 +514,127 @@ final class Library {
         } else {
             let p = Playlist(name: got.title, songs: ids, art: Art.make(), source: l)
             saved.playlists.insert(p, at: 0); saved.adding[i].playlist = p.id
-            if p.isAlbum, let first = got.items.first { Task { await self.albumCover(p.id, first) } }
+            if p.isAlbum { first = got.items.first }
         }
+        if let p = saved.adding[i].playlist, cover != nil || first != nil { Task { [cover, first] in await self.listCover(p, cover, first) } }
         if !fresh.isEmpty { remember(Past(id: a.id, title: got.title, songs: fresh, list: true, added: now, playlist: saved.adding[i].playlist)) }
         saved.adding[i].title = got.title; saved.adding[i].missing = lost.isEmpty ? nil : lost
         for id in ids where !here.contains(id) { saved.wanted.insert(id); failures[id] = nil }
     }
 
-    /// An album shows its real cover. Without one it keeps the drawn one.
-    private func albumCover(_ id: UUID, _ song: Item) async {
+    /// A list shows its cover on Spotify, an album else its real cover. Without either it keeps the drawn one.
+    /// False when there was no connection for the Spotify one.
+    @discardableResult private func listCover(_ id: UUID, _ link: String?, _ song: Item? = nil) async -> Bool {
+        guard playlist(id)?.art?.photo == nil else { return true }
+        var data: Data?, reached = true
+        if let link { do { data = try await Self.picture(link) } catch { reached = false } }
+        if data == nil, let song { data = await YouTubeClient.shared.cover(song) }
         let name = "photo-\(UUID().uuidString).jpg"
-        guard let d = await YouTubeClient.shared.cover(song), (try? d.write(to: Files.photo(name), options: .atomic)) != nil,
-              let i = saved.playlists.firstIndex(where: { $0.id == id }) else { return }
-        saved.playlists[i].art?.photo = name; changed()
+        // Looked up again: the list may be gone, or have a photo of the person's own by now.
+        guard let d = data, let i = saved.playlists.firstIndex(where: { $0.id == id }), saved.playlists[i].art?.photo == nil,
+              (try? d.write(to: Files.photo(name), options: .atomic)) != nil else { return reached }
+        saved.playlists[i].art?.photo = name; saved.playlists[i].art?.icon = nil; changed()
+        return reached
+    }
+
+    /// The picture at an https address, or nil when it is not one. Throws without a connection.
+    private static func picture(_ link: String) async throws -> Data? {
+        guard let url = URL(string: link) else { return nil }
+        var safe = url.scheme == "https"
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["KEEPS_YT"] != nil, url.scheme == "http", url.host == "localhost" { safe = true }
+        #endif
+        guard safe else { return nil }
+        let (d, answer) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 20))
+        return (answer as? HTTPURLResponse)?.statusCode == 200 && UIImage(data: d) != nil ? d : nil
+    }
+
+    /// Lists saved from Spotify before Keeps took their covers get them once.
+    private func oldCovers() async {
+        var done = true
+        for p in saved.playlists where p.art?.photo == nil {
+            guard let s = p.source, s.hasPrefix("spotify:playlist/") || s.hasPrefix("spotify:album/") else { continue }
+            do {
+                let page = try await Spotify.page(String(s.dropFirst(8)))
+                if let c = page.cover, !(await listCover(p.id, c)) { done = false }
+            } catch let t as Trouble {
+                if !t.final { done = false }   // tried again another time
+                if t.offline { break }
+            } catch { done = false }
+        }
+        if done { UserDefaults.standard.set(true, forKey: "spotifyCovers") }
     }
 
     /// Finds every song of a Spotify list on YouTube, four at a time, keeping the order.
-    private func translate(_ a: Adding, _ link: String) async throws -> (YouTubeClient.List, [String]) {
+    private func translate(_ a: Adding, _ link: String) async throws -> (YouTubeClient.List, [String], String?) {
         let page = try await Spotify.page(link), all = page.songs
         if let i = saved.adding.firstIndex(where: { $0.id == a.id }) { saved.adding[i].title = page.title; saved.adding[i].cut = all.count >= Spotify.most ? true : nil }
-        var got = [Item?](repeating: nil, count: all.count), done = 0
         defer { finding[a.id] = nil }
-        finding[a.id] = (0, all.count)
+        let got = try await look(a, all, from: 0, of: all.count)
+        var used = Set<String>()
+        let items = got.compactMap { $0 }.filter { used.insert($0.id).inserted }
+        guard !items.isEmpty else { throw Trouble(text: "YouTube has none of these songs.", final: true) }
+        return (YouTubeClient.List(title: page.title, items: items), Self.lost(all, got), page.cover)
+    }
+
+    private static func lost(_ all: [Item], _ got: [Item?]) -> [String] { zip(all, got).filter { $0.1 == nil }.map { "\($0.0.artist) - \($0.0.title)" } }
+
+    private func look(_ a: Adding, _ all: [Item], from: Int, of: Int) async throws -> [Item?] {
+        var got = [Item?](repeating: nil, count: all.count), done = 0
+        finding[a.id] = (from, of)
         try await withThrowingTaskGroup(of: (Int, Item?).self) { g in
             var next = 0
             func more() { if next < all.count { let n = next; next += 1; g.addTask { (n, try await YouTubeClient.shared.match(all[n])) } } }
             for _ in 0..<4 { more() }
             while let (n, item) = try await g.next() {
                 guard saved.adding.contains(where: { $0.id == a.id }) else { throw CancellationError() }
-                got[n] = item; done += 1; finding[a.id] = (done, all.count); more()
+                got[n] = item; done += 1; finding[a.id] = (from + done, of); more()
             }
         }
-        var used = Set<String>()
-        let items = got.compactMap { $0 }.filter { used.insert($0.id).inserted }
-        guard !items.isEmpty else { throw Trouble(text: "YouTube has none of these songs.", final: true) }
-        return (YouTubeClient.List(title: page.title, items: items), zip(all, got).filter { $0.1 == nil }.map { "\($0.0.artist) - \($0.0.title)" })
+        return got
+    }
+
+    /// The next forty songs of a list from a Spotify file.
+    private func carry(_ a: Adding) async throws {
+        guard let l = a.list, let from = a.next, let d = try? Data(contentsOf: Files.move(a.id)), let all = try? JSONDecoder().decode([Item].self, from: d), from < all.count else {
+            throw Trouble(text: "This list is gone. Choose your Spotify file again.", final: true)
+        }
+        let part = Array(all[from..<min(from + 40, all.count)]), got = try await look(a, part, from: from, of: all.count), end = from + part.count
+        offline = false; failures[a.id.uuidString] = nil
+        guard let i = saved.adding.firstIndex(where: { $0.id == a.id }) else { return }
+        let time = Date().timeIntervalSince1970, title = a.title ?? "Spotify"
+        var ids: [String] = [], fresh: [String] = []
+        for (n, item) in got.enumerated() {
+            guard let item, let v = item.videoId, !ids.contains("yt_" + v) else { continue }
+            ids.append("yt_" + v)
+            if byID["yt_" + v] == nil { fresh.append("yt_" + v); insert(Track(id: "yt_" + v, title: item.title, artist: item.artist, duration: item.duration ?? 0, size: 0, videoId: v, added: time - Double(n) / 1000, art: item.art)) }
+        }
+        if l == Self.liked { let have = Set(saved.likes); saved.likes += ids.filter { !have.contains($0) } }
+        else if let p = saved.playlists.firstIndex(where: { $0.source == l }) {
+            let have = Set(saved.playlists[p].songs)
+            saved.playlists[p].songs += ids.filter { !have.contains($0) }; saved.adding[i].playlist = saved.playlists[p].id
+        } else if !ids.isEmpty {
+            let p = Playlist(name: title, songs: ids, art: Art.make(), source: l)
+            saved.playlists.insert(p, at: 0); saved.adding[i].playlist = p.id
+        }
+        if let h = saved.history?.firstIndex(where: { $0.id == a.id }) { saved.history?[h].songs += fresh }
+        else if !fresh.isEmpty { remember(Past(id: a.id, title: title, songs: fresh, list: true, added: time, playlist: saved.adding[i].playlist)) }
+        let lost = (saved.adding[i].missing ?? []) + Self.lost(part, got)
+        saved.adding[i].missing = lost.isEmpty ? nil : lost
+        for id in ids where !here.contains(id) { saved.wanted.insert(id); failures[id] = nil }
+        if end < all.count { saved.adding[i].next = end; again = true; return }
+        saved.adding[i].next = nil; finding[a.id] = nil
+        try? FileManager.default.removeItem(at: Files.move(a.id))
+        if l != Self.liked, saved.adding[i].playlist == nil { saved.adding[i].problem = "YouTube has none of these songs." }
+    }
+
+    /// Finds the album on YouTube Music. The next round saves it like any album.
+    private func name(_ a: Adding, _ l: String) async throws {
+        let p = l.dropFirst(6).components(separatedBy: "\u{1}"), found = try await YouTubeClient.shared.everything(p.joined(separator: " ")).albums
+        offline = false
+        guard let hit = Spotify.best(Item(title: p[p.count - 1], artist: p[0]), found.map { Item(videoId: $0.list, title: $0.title, artist: $0.artist) })?.item.videoId else { throw Trouble(text: "YouTube Music does not have this album.", final: true) }
+        guard let i = saved.adding.firstIndex(where: { $0.id == a.id }) else { return }
+        if saved.playlists.contains(where: { $0.source == hit }) { saved.adding.remove(at: i) } else { saved.adding[i].list = hit; again = true }
     }
 
     /// Starts waiting downloads, a few at a time. Each one that ends starts the next, also in the background.

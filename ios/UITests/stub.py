@@ -37,11 +37,12 @@ SONGS = {
 
 
 VIDEO = (FIXTURES / "v.mp4").read_bytes()
+EXPORT = (FIXTURES / "spotify.zip").read_bytes()   # a small made-up Spotify data export
 MIX = [8, 1, 5]   # the songs of the Spotify list that exist here
 KEY = "stubkey"
 
 
-def spotify(kind):
+def spotify(base, kind):
     """The embed page of open.spotify.com, with the one part Keeps reads."""
     if kind == "track":
         s = SONGS["keepsong002"]
@@ -52,6 +53,7 @@ def spotify(kind):
         lines.insert(1, ("Nowhere To Be Found", "Nobody\u00a0Atall", 200))
         entity = {"type": "playlist", "name": "Spotify mix", "trackList": [
             {"title": t, "subtitle": a, "duration": s * 1000, "entityType": "track"} for t, a, s in lines]}
+    entity["coverArt"] = {"sources": [{"url": f"{base}/img/keepsong002.jpg", "width": 640, "height": 640}]}
     data = {"props": {"pageProps": {"state": {"data": {"entity": entity}}}}}
     return f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script></html>'.encode()
 
@@ -295,7 +297,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(list(self.server.state.log))
         self.record(query.get("v", "-"))
         if url.path.startswith("/embed/"):
-            return self.reply(spotify(url.path.split("/")[2]), "text/html; charset=utf-8")
+            return self.reply(spotify(f"http://localhost:{self.server.server_port}", url.path.split("/")[2]), "text/html; charset=utf-8")
+        if url.path == "/spotify.zip":
+            return self.reply(EXPORT, "application/zip")
         if url.path == "/oembed":
             return self.reply({"title": "Tin Roof by Marlo & the Quiet", "author_name": "Marlo & the Quiet"})
         if url.path == "/login":

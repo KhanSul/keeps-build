@@ -263,7 +263,10 @@ struct SongRow: View {
         if library.isHere(track.id) { Button("Remove download", image: ImageResource(name: "i.minus-circle", bundle: .main)) { library.offload([track.id]) } }
         else { Button("Download", image: ImageResource(name: "i.download", bundle: .main)) { library.bring([track.id]) } }
         Button("Copy YouTube link", image: ImageResource(name: "i.link", bundle: .main)) { library.copyLink(track) }
-        Button(Videos.shared.here.contains(track.id) ? "Watch video" : "Save and watch video", image: ImageResource(name: "i.tv", bundle: .main)) { Videos.shared.open = track.id }
+        Button(Videos.shared.here.contains(track.id) ? "Watch video" : "Save and watch video", image: ImageResource(name: "i.tv", bundle: .main)) { player.watch(track, among: library.around(track.id, library.newest)) }
+        if Videos.shared.here.contains(track.id) || Videos.shared.arriving[track.id] != nil {
+            Button(Videos.shared.here.contains(track.id) ? "Delete video" : "Stop saving the video", image: ImageResource(name: "i.bin", bundle: .main)) { Videos.shared.delete(track.id) }
+        }
         if let remove { Button("Remove from \(place)", image: ImageResource(name: "i.minus-circle", bundle: .main), action: remove) }
         Button("Delete from library", image: ImageResource(name: "i.bin", bundle: .main), role: .destructive) { library.delete([track.id]) }
     }

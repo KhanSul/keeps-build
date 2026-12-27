@@ -29,7 +29,7 @@ check(YouTube.id(in: "https://www.youtube.com/playlist?list=PLabc") == nil && Yo
 check(Spotify.link(in: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x") == "playlist/37i9dQZF1DXcBWIGoYBM5M", "spotify playlist")
 check(Spotify.link(in: "Listen https://open.spotify.com/intl-de/track/4cOdK2wGLETKBW3PvgPWqT") == "track/4cOdK2wGLETKBW3PvgPWqT", "spotify song")
 check(Spotify.link(in: "https://open.spotify.com/artist/0gxyHStUsqpMadRV0Di1Qt") == nil && Spotify.link(in: "https://youtu.be/keepsong003") == nil, "not a spotify list")
-if CommandLine.arguments.count > 2, let html = try? String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8) { let p = Spotify.read(html); print("spotify page", p?.title ?? "unreadable", p?.songs.count ?? 0); check(p != nil && p!.songs.count >= 20 && p!.songs.allSatisfy { ($0.duration ?? 0) > 30 && !$0.artist.isEmpty }, "real spotify page") }
+if CommandLine.arguments.count > 3, let html = try? String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8) { let p = Spotify.read(html); print("spotify page", p?.title ?? "unreadable", p?.songs.count ?? 0); check(p != nil && p!.songs.count >= 20 && p!.songs.allSatisfy { ($0.duration ?? 0) > 30 && !$0.artist.isEmpty }, "real spotify page") }
 check(SoundCloud.link(in: "Listen to Shelter https://soundcloud.com/porter-robinson/shelter?utm_source=clipboard") == "soundcloud.com/porter-robinson/shelter", "soundcloud song")
 check(SoundCloud.link(in: "https://m.soundcloud.com/forss/sets/soulhack") == "soundcloud.com/forss/sets/soulhack" && SoundCloud.link(in: "https://on.soundcloud.com/AbC123") == "on.soundcloud.com/AbC123", "soundcloud list and short link")
 check(SoundCloud.link(in: "https://soundcloud.com/forss") == nil && SoundCloud.link(in: "https://soundcloud.com/you/likes") == nil && SoundCloud.link(in: "https://youtu.be/keepsong003") == nil, "not a soundcloud song")
@@ -41,5 +41,43 @@ check(Spotify.best(want, [item("1", "Dai Dai (Live)", "Shakira", 260), item("2",
 check(Spotify.best(want, [item("1", "Something Else", "Nobody", 100)]) == nil, "nothing alike")
 let groups = Artists.groups([("1", "Hozier"), ("2", "Hozier & Bear"), ("3", "Hozier - Topic"), ("4", "Marlo & the Quiet"), ("5", "Marlo & the Quiet"), ("6", "Solo"), ("7", "Peso Pluma, Anitta"), ("8", "Anitta")])
 check(groups.map(\.name) == ["Hozier", "Anitta", "Marlo & the Quiet"] && groups.first?.songs == ["1", "2", "3"], "artists \(groups)")
+// A Spotify export: the zip, what is in it, and a year of it.
+do {
+    let packed = (try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))) ?? Data()
+    let files = Zip.files(packed)
+    let names = files.map { $0.name.components(separatedBy: "/").last ?? "" }.sorted()
+    check(names == ["Playlist1.json", "StreamingHistory_music_0.json", "Userdata.json", "YourLibrary.json"], "zip names \(names)")
+    check(files.allSatisfy { (try? JSONSerialization.jsonObject(with: $0.data)) != nil }, "zip stored and deflated")
+    let noise = Data((0..<5000).map { _ in UInt8.random(in: 0...255) })
+    check(Zip.files(Data()).isEmpty && Zip.files(noise).isEmpty, "zip of nothing")
+    for n in [1, 21, 22, packed.count / 2, packed.count - 1] { check(Zip.files(Data(packed.prefix(max(0, n)))).isEmpty, "zip cut to \(n)") }
+    check(Zip.files(Data(packed.suffix(100))).isEmpty, "zip without its start")
+
+    var data = SpotifyData()
+    for f in files { data.read(f.data) }
+    let lists = data.lists.map { "\($0.name): \($0.songs.count)" }.sorted()
+    check(lists == ["Late drive 2: 1", "Late drive: 3"], "spotify lists \(lists)")
+    check(data.liked.count == 2 && data.albums.count == 1, "spotify library")
+    check(data.year.count == 26 && data.all.isEmpty, "spotify listens \(data.year.count) \(data.all.count)")
+
+    check(SpotifyData.when("2026-03-01 18:05") == 1772388300, "short history time")
+    check(SpotifyData.when("2026-03-01T18:05:09Z") == 1772388309, "long history time")
+    var long = SpotifyData()
+    long.read(Data(#"[{"ts":"2026-03-01T18:05:09Z","ms_played":45000,"master_metadata_track_name":"T","master_metadata_album_artist_name":"A"},{"ts":"2026-03-01T18:09:00Z","ms_played":45000,"master_metadata_track_name":null,"master_metadata_album_artist_name":null}]"#.utf8))
+    check(long.all == [Listen(at: 1772388309, s: 45, t: "T", a: "A", p: true)] && long.year.isEmpty, "long history")
+
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(secondsFromGMT: 0)!
+    let sum = Year(2026, data.year, utc)
+    check(sum.songs.first?.title == "Harbour Lights" && sum.songs.first?.plays == 9, "top song")
+    check(sum.artists.first?.title == "Ines Okafor" && sum.artists.first?.plays == 14, "top artist")
+    let short = sum.songs.first { $0.title == "Undertow" }
+    check(short?.plays == 1 && short?.seconds == 249, "half a minute makes a play")
+    check(sum.plays == 24 && sum.seconds == 5769, "only 2026: \(sum.plays) \(sum.seconds)")
+
+    func heard(_ at: Double) -> Listen { Listen(at: at, s: 60, t: "T", a: "A", p: true) }
+    let joined = Year.join([heard(500), heard(3000), heard(9000)], [heard(1000), heard(5000)]).map { $0.at }.sorted()
+    check(joined == [500, 1000, 5000, 9000], "join \(joined)")
+    check(Year.key("T", "A, B") == Year.key("T", "A"), "lead artist")
+}
 for s in Art.Shape.allCases { var a = Art.make(seed: 5); a.shape = s; let t = Date(); _ = a.render(440); print(s, Int(Date().timeIntervalSince(t) * 1000), "ms") }
 print(bad == 0 ? "all checks pass" : "failed: \(bad)"); exit(bad == 0 ? 0 : 1)

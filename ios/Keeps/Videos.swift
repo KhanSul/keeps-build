@@ -18,8 +18,8 @@ final class Videos {
     private(set) var here: Set<String>
     private(set) var arriving: [String: Double] = [:]
     private(set) var problems: [String: String] = [:]
-    /// The song whose video is on the screen.
-    var open: String?
+    /// The video fills the screen.
+    var full = false
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
 
     private init() {
@@ -32,7 +32,7 @@ final class Videos {
 
     func delete(_ id: String) {
         tasks[id]?.cancel(); here.remove(id); problems[id] = nil
-        if open == id { open = nil }
+        if Player.shared.current == id, Player.shared.film != nil { Player.shared.watch(false) }
         try? FileManager.default.removeItem(at: Self.file(id))
     }
 
@@ -45,7 +45,8 @@ final class Videos {
             do {
                 try await fetch(t)
                 here.insert(t.id)
-                if open != t.id { Library.shared.say("Saved the video of \(t.title)") }
+                let p = Player.shared
+                if p.watching, p.current == t.id { p.watch(true) } else { Library.shared.say("Saved the video of \(t.title)") }
             } catch {
                 if !Task.isCancelled { problems[t.id] = error is URLError ? "The internet connection was lost." : (error as? Trouble)?.text ?? "The video could not be saved." }
             }
@@ -92,51 +93,69 @@ final class Videos {
     }
 }
 
-/// Saves the video if it is not here yet, then plays it. Turns with the iPhone.
+/// The moving picture of what plays, without buttons of its own.
+struct FilmView: UIViewRepresentable {
+    let film: AVPlayer
+    final class Screen: UIView { override class var layerClass: AnyClass { AVPlayerLayer.self } }
+    func makeUIView(context: Context) -> Screen { Screen() }
+    func updateUIView(_ v: Screen, context: Context) { (v.layer as? AVPlayerLayer)?.player = film }
+}
+
+/// The video over the whole screen, sideways. Same song, same buttons, same place in the queue as the player below it.
 struct VideoView: View {
     @Environment(Library.self) private var library
-    let id: String
+    @Environment(Player.self) private var player
     private let videos = Videos.shared
-    @State private var player: AVPlayer?
+    @State private var buttons = true
+    @State private var touched = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Button { videos.open = nil } label: { Icon(name: "x") }.accessibilityLabel("Close video")
-                Text(library.track(id)?.title ?? "").font(.keeps(16, .medium)).lineLimit(1).frame(maxWidth: .infinity)
-                Button { videos.delete(id) } label: { Icon(name: "bin") }.accessibilityLabel(player == nil ? "Stop saving the video" : "Delete video")
-            }.padding(.horizontal, 8)
-            if let player { VideoPlayer(player: player).accessibilityIdentifier("video") } else { waiting }
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let f = player.film { FilmView(film: f).ignoresSafeArea() } else { Cover(id: player.current, radius: 14).frame(width: 200) }
+            Color.clear.contentShape(Rectangle()).onTapGesture { buttons.toggle(); touched += 1 }
+                .accessibilityLabel("Video").accessibilityAddTraits(.isButton).accessibilityIdentifier("full video")
+            if buttons { controls.transition(.opacity) }
         }
-        .foregroundStyle(.white).background(Color.black.ignoresSafeArea()).environment(\.colorScheme, .dark)
-        .onAppear { Player.shared.pause(); turn(.allButUpsideDown); if let t = library.track(id) { videos.save(t) } }
-        .onDisappear { player?.pause(); turn(.portrait) }
-        .task(id: videos.here.contains(id)) {
-            guard videos.here.contains(id), player == nil else { return }
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-            try? AVAudioSession.sharedInstance().setActive(true)
-            player = AVPlayer(url: Videos.file(id)); player?.play()
+        .foregroundStyle(.white).environment(\.colorScheme, .dark).statusBarHidden()
+        .animation(.easeOut(duration: 0.2), value: buttons)
+        .task(id: "\(touched) \(player.playing)") {
+            // Out of the way after a moment, unless paused or read aloud.
+            guard player.playing, !UIAccessibility.isVoiceOverRunning, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            buttons = false
         }
+        .onAppear { turn(.landscape) }
+        .onDisappear { turn(.portrait) }
     }
 
-    private var waiting: some View {
-        VStack(spacing: 18) {
-            Cover(id: id, radius: 14).frame(width: 180)
-            if let p = videos.problems[id] {
-                Text(p).multilineTextAlignment(.center)
-                Button("Try again") { if let t = library.track(id) { videos.save(t) } }.buttonStyle(Pill(strong: true))
-            } else {
-                Text("Saving the video, \(Int((videos.arriving[id] ?? 0) * 100))%")
-                ProgressView(value: videos.arriving[id] ?? 0).tint(.white).frame(width: 220)
-                Text("Keep the app open. You can close this page and listen to music meanwhile.").font(.keeps(14)).opacity(0.7).multilineTextAlignment(.center)
+    private var controls: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Button { videos.full = false } label: { Icon(name: "down") }.accessibilityLabel("Close full screen")
+                VStack(alignment: .leading, spacing: 2) {
+                    let t = player.current.flatMap { library.track($0) }
+                    Text(t?.title ?? "").font(.keeps(17, .bold)); Text(t?.artist ?? "").font(.keeps(14)).opacity(0.8)
+                }.lineLimit(1)
+                Spacer()
+                AirPlay().frame(width: 44, height: 44).overlay { Glyph("airplay", 20).allowsHitTesting(false) }
             }
-        }.font(.keeps(16)).padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Spacer()
+            HStack(spacing: 44) {
+                Button { touched += 1; player.previous() } label: { Icon(name: "previous", size: 25, fill: true) }.accessibilityLabel("Previous")
+                Button { player.toggle() } label: { Icon(name: player.playing ? "pause" : "play", size: 38, fill: true) }.accessibilityLabel(player.playing ? "Pause" : "Play")
+                Button { touched += 1; player.next() } label: { Icon(name: "next", size: 25, fill: true) }.accessibilityLabel("Next")
+            }
+            Spacer()
+            Scrubber(tint: .white) { touched += 1 }
+        }
+        .padding(.horizontal, 24).padding(.vertical, 12)
+        .background { Color.black.opacity(0.45).ignoresSafeArea().allowsHitTesting(false) }
     }
 
     private func turn(_ to: UIInterfaceOrientationMask) {
         AppDelegate.turns = to
         guard let s = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
         for w in s.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations(); w.rootViewController?.presentedViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
-        if to == .portrait { s.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+        s.requestGeometryUpdate(.iOS(interfaceOrientations: to))
     }
 }

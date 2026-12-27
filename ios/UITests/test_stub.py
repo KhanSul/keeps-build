@@ -107,6 +107,16 @@ class StubTest(unittest.TestCase):
         page = self.get("/embed/playlist/x")[2].decode()
         self.assertIn("Spotify mix", page)
         self.assertEqual(page.count("entityType"), 4)
+        for kind in ("playlist", "track"):
+            page = self.get(f"/embed/{kind}/x")[2].decode()
+            data = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
+            self.assertEqual(data["props"]["pageProps"]["state"]["data"]["entity"]["coverArt"]["sources"],
+                             [{"url": f"http://localhost:{self.port}/img/keepsong002.jpg", "width": 640, "height": 640}])
+
+    def test_spotify_export(self):
+        status, headers, body = self.get("/spotify.zip")
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/zip"))
+        self.assertEqual(body, (stub.FIXTURES / "spotify.zip").read_bytes())
 
     def test_home_needs_sign_in(self):
         with self.assertRaises(HTTPError) as e:

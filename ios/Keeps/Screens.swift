@@ -44,6 +44,7 @@ struct HomeView: View {
                         let likes = library.songs(library.saved.likes)
                         // Sideways, so a new favorite never moves the rows below under the finger.
                         if !likes.isEmpty { shelf(Array(likes.prefix(20)), from: likes) }
+                        if let year = Listening.shared.season { YearCard(year: year) }
                         let most = Array(library.mostPlayed.prefix(12))
                         if most.count > 2 { Heading("Most played"); shelf(most) }
                         Heading("Recently added")
@@ -56,6 +57,7 @@ struct HomeView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { PlaylistView(id: $0) }
         }
+        .task { await Listening.shared.load() }
         .sheet(isPresented: $profile) { ProfileView() }
     }
 
@@ -331,7 +333,7 @@ struct LibraryView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(videos) { t in
-                        Button { Videos.shared.open = t.id } label: {
+                        Button { Player.shared.watch(t, among: videos.map(\.id)) } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Cover(id: t.id, radius: 10).frame(width: 138).overlay { Glyph("play", 17, fill: true).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle()) }
                                 Text(t.title).font(.keeps(15, .medium)).padding(.top, 5)

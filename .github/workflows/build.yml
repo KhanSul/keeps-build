@@ -16,7 +16,7 @@ jobs:
           brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
           cd ios && xcodegen generate
       - name: Check the cover drawing
-        run: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json
+        run: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip
       - name: Build for iPhone
         run: |
           set -o pipefail
@@ -38,7 +38,7 @@ jobs:
           - { part: a, tests: "testAWholePlaylist testBackgroundCarriesOn testBScrolling" }
           - { part: b, tests: "testCoversAndProfile testListening testCopiedLink" }
           - { part: c, tests: "testAlbumAndHistory testFavoritesAndSwipe testVideo testSpotify testRealSearch" }
-          - { part: d, tests: "testRealSignInPage testSoundCloud testYouTubeAccount testZIcon" }
+          - { part: d, tests: "testRealSignInPage testSoundCloud testYouTubeAccount testZIcon testMove" }
     steps:
       - uses: actions/checkout@v4
       - run: |

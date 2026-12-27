@@ -6,7 +6,7 @@ import Foundation
 enum Spotify {
     static let most = 100
 
-    struct Page: Sendable { var title: String; var songs: [Item] }
+    struct Page: Sendable { var title: String; var songs: [Item]; var cover: String? = nil }
 
     /// "playlist/…", "album/…" or "track/…" from any Spotify link, or nil.
     static func link(in text: String) -> String? {
@@ -41,11 +41,16 @@ enum Spotify {
             return Item(query: "\(by) \(t)", title: t, artist: by, duration: (ms as? Double).map { $0 / 1000 })
         }
         let name = o["name"] as? String ?? o["title"] as? String ?? "Spotify playlist"
+        // The largest picture of the list. Where Spotify gives no size, it is about 300 wide.
+        let shown = (o["visualIdentity"] as? [String: Any])?["image"] as? [[String: Any]] ?? []
+        let plain = (o["coverArt"] as? [String: Any])?["sources"] as? [[String: Any]] ?? []
+        func width(_ p: [String: Any]) -> Double { p["maxWidth"] as? Double ?? p["width"] as? Double ?? 300 }
+        let cover = (shown + plain).filter { $0["url"] is String && width($0) >= 300 }.max { width($0) < width($1) }?["url"] as? String
         if let list = o["trackList"] as? [[String: Any]], !list.isEmpty {
-            return Page(title: name, songs: list.filter { ($0["entityType"] as? String ?? "track") == "track" }.compactMap { song($0["title"], $0["subtitle"] as? String, $0["duration"]) })
+            return Page(title: name, songs: list.filter { ($0["entityType"] as? String ?? "track") == "track" }.compactMap { song($0["title"], $0["subtitle"] as? String, $0["duration"]) }, cover: cover)
         }
         let by = (o["artists"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.joined(separator: ", ")
-        return Page(title: name, songs: [song(o["name"], by, o["duration"])].compactMap { $0 })
+        return Page(title: name, songs: [song(o["name"], by, o["duration"])].compactMap { $0 }, cover: cover)
     }
 
     // MARK: Finding the same song on YouTube

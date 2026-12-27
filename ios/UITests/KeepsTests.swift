@@ -224,8 +224,16 @@ final class KeepsTests: XCTestCase {
     func testVideo() {
         launch(look: "1", songs: [1]); sleep(5)
         app.buttons["more Harbour Lights"].firstMatch.tap(); sleep(1); app.buttons["Save and watch video"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Delete video"].waitForExistence(timeout: 40)); sleep(4); shot("60-video")
-        app.buttons["Close video"].tap(); sleep(1); tab("Library"); shot("61-videos")
+        // It plays in the player itself, in place of the cover, and the song is one tap away.
+        let film = app.buttons["Full screen"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 60)); sleep(3); shot("60-video")
+        app.segmentedControls.buttons["Song"].tap(); sleep(2); XCTAssertFalse(film.exists); XCTAssertTrue(app.buttons["Pause"].firstMatch.exists, "the song plays on")
+        app.segmentedControls.buttons["Video"].tap(); XCTAssertTrue(film.waitForExistence(timeout: 10))
+        film.tap(); sleep(3); shot("64-video-full")
+        let close = app.buttons["Close full screen"].firstMatch
+        if !close.exists { app.buttons["full video"].firstMatch.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5)); close.tap(); sleep(3); shot("65-video-back")
+        XCTAssertTrue(film.exists); app.buttons["Close player"].tap(); sleep(1); tab("Library"); shot("61-videos")
         XCTAssertTrue(app.buttons["Video, Harbour Lights"].isHittable)
     }
 
@@ -274,6 +282,29 @@ final class KeepsTests: XCTestCase {
         app.buttons["Done"].tap(); sleep(1); tab("Library")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Spotify mix'")).firstMatch.tap(); sleep(2); shot("41-spotify-playlist")
         for s in ["Saturn Is Leaving", "Harbour Lights", "Small Hours"] { XCTAssertTrue(app.staticTexts[s].exists, s) }
+    }
+
+    /// Spotify's data file brings playlists, liked songs and albums, and the year of listening.
+    func testMove() {
+        launch(look: "1", songs: [1]); sleep(4)
+        app.buttons["Profile"].firstMatch.tap(); sleep(1)
+        app.buttons["Move from Spotify"].firstMatch.tap(); sleep(1); shot("70-move-steps")
+        let choose = app.buttons["Choose the file"].firstMatch
+        for _ in 0..<3 where !(choose.exists && choose.isHittable) { app.swipeUp(); sleep(1) }
+        choose.tap()
+        let go = app.buttons["Move 5 songs"].firstMatch
+        XCTAssertTrue(app.switches.matching(NSPredicate(format: "label CONTAINS 'Late drive 2'")).firstMatch.waitForExistence(timeout: 20)); shot("71-move-found")
+        for _ in 0..<3 where !(go.exists && go.isHittable) { app.swipeUp(); sleep(1) }
+        go.tap(); sleep(4); shot("72-moving")
+        app.navigationBars.buttons.firstMatch.tap(); sleep(1); app.buttons["Your year"].firstMatch.tap(); sleep(4)
+        for n in 0..<6 { shot("7\(n + 3)-year"); if n < 5 { app.swipeLeft(); sleep(2) } }
+        XCTAssertTrue(any("Harbour Lights").exists); XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
+        app.buttons["Close your year"].tap(); sleep(1); app.buttons["Done"].firstMatch.tap(); sleep(1)
+        tab("Library")
+        XCTAssertTrue(app.staticTexts["Albums"].waitForExistence(timeout: 60)); sleep(3); shot("79-library-moved")
+        for name in ["Night Market", "Late drive, 2 songs", "Late drive 2, 1 song"] { XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.exists, name) }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Favorites' AND label CONTAINS '2 songs'")).firstMatch.exists, "liked songs")
+        tab("Home"); app.swipeDown(); shot("80-home-year")
     }
 
     /// A SoundCloud song link brings the same song; a SoundCloud playlist says that it can't.

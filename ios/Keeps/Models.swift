@@ -85,6 +85,9 @@ struct Adding: Codable, Identifiable, Hashable {
     var missing: [String]?
     /// Spotify showed as many songs as it ever does, so the list may be longer.
     var cut: Bool?
+    /// For a list moved from a Spotify file: the song to go on with, of how many. The songs wait in a file with this id.
+    var next: Int?
+    var of: Int?
     /// One song, even when it came as a link from somewhere other than YouTube.
     var single: Bool { list.map { $0.hasPrefix("spotify:track/") || $0.hasPrefix("soundcloud:") } ?? true }
 }

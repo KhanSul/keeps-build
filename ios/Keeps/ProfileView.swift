@@ -10,6 +10,7 @@ struct ProfileView: View {
     @AppStorage("connected") private var connected = Service.usual
     @State private var clearing = false
     @State private var backup: URL?
+    @State private var year = false
 
     var body: some View {
         NavigationStack {
@@ -20,6 +21,10 @@ struct ProfileView: View {
                         Text("Your music").font(.keeps(24, .bold))
                         Text("\(library.tracks.count.songs), \(library.playlists.count == 1 ? "1 playlist" : "\(library.playlists.count) playlists")").font(.keeps(15)).foregroundStyle(Color.soft)
                     }.frame(maxWidth: .infinity).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }
+                Section {
+                    Button { year = true } label: { HStack { Text("Your year"); Spacer(); Glyph("right", 13).foregroundStyle(Color.soft) }.contentShape(Rectangle()) }
+                    NavigationLink("Move from Spotify") { MoveView() }
                 }
                 Section("Appearance") {
                     SwiftUI.Picker("Appearance", selection: $appearance) { Text("System").tag(0); Text("Light").tag(1); Text("Dark").tag(2) }.pickerStyle(.segmented).labelsHidden()
@@ -52,6 +57,7 @@ struct ProfileView: View {
                 } header: { Text("Backup") } footer: { Text("A text file with every song, its link, your favorites and all playlists. Keep it in Files or send it to yourself.").font(.keeps(13)) }
             }
             .font(.keeps(17)).foregroundStyle(Color.ink)
+            .fullScreenCover(isPresented: $year) { YearView() }
             .task { backup = library.backup() }
             .scrollIndicators(.hidden).navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(.keeps(17, .medium)) } }
@@ -102,7 +108,7 @@ struct ConnectedApps: View {
                     Button(account.on ? "Disconnect" : "Connect") { if account.on { Task { await account.disconnect() } } else { signingIn = true } }
                         .buttonStyle(Connect(on: account.on)).accessibilityLabel(account.on ? "Disconnect YouTube" : "Connect YouTube")
                 }
-                working(.spotify, "Playlists, albums and songs by link") { Glyph("tick", 18) }
+                working(.spotify, "Playlists, albums and songs by link. Everything at once: Profile, Move from Spotify") { Glyph("tick", 18) }
                 working(.soundcloud, "Single songs by link") { Glyph("tick", 18) }
             } header: { Text("Working") } footer: { Text("Connected, YouTube's Music and Podcasts recommendations for you show in Discover. Saving from links works without an account. Songs from Spotify and SoundCloud links are found on YouTube. A Spotify link brings up to \(Spotify.most).").font(.keeps(13)) }
             if !on.isEmpty { Section("Connected, just for fun") { ForEach(on) { row($0, true) } } }
