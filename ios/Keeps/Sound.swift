@@ -41,6 +41,8 @@ final class EngineSound: Sounding {
     private var last = 0.0, scheduled = false, going = false
     private var watch: (any NSObjectProtocol)?
     var onEnd: (() -> Void)?
+    /// Set while new hardware settles, when the song is still to go on.
+    private var resume: Task<Void, Never>?
 
     init(_ url: URL, _ bands: [Tones.Band]) throws {
         file = try AVAudioFile(forReading: url)
@@ -100,6 +102,7 @@ final class EngineSound: Sounding {
     }
 
     func play() -> Bool {
+        resume?.cancel(); resume = nil
         if !scheduled { schedule(last < duration - 0.05 ? last : 0) }
         guard scheduled else { return false }
         if !engine.isRunning { engine.prepare(); do { try engine.start() } catch { return false } }
@@ -108,6 +111,7 @@ final class EngineSound: Sounding {
     }
 
     func pause() {
+        resume?.cancel(); resume = nil
         _ = currentTime   // remembered before the node forgets it
         going = false; ticket += 1; node.stop(); scheduled = false; engine.pause()
     }
@@ -120,12 +124,17 @@ final class EngineSound: Sounding {
 
     /// New hardware, such as AirPods, stops the engine. It goes on from the same place.
     private func rebuild() {
-        let was = going
+        let was = going || resume != nil
         pause(); connect()
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
         guard was else { return }
-        let mine = ticket
         // A moment later, so that pulling headphones out can pause first and nothing comes from the speaker.
-        Task { try? await Task.sleep(for: .milliseconds(300)); if ticket == mine, !play() { Player.shared.pause() } }
+        resume = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            resume = nil
+            if !play() { Player.shared.pause() }
+        }
     }
 }
 
@@ -136,7 +145,7 @@ final class Sound {
     /// "flat", "auto", "own" or the name of a preset.
     var choice = UserDefaults.standard.string(forKey: "sound") ?? "flat" { didSet { UserDefaults.standard.set(choice, forKey: "sound"); Player.shared.tune() } }
     var headphones = UserDefaults.standard.string(forKey: "headphones") ?? "none" { didSet { UserDefaults.standard.set(headphones, forKey: "headphones"); Player.shared.tune() } }
-    private(set) var own = UserDefaults.standard.array(forKey: "own") as? [Double] ?? Tones.flat { didSet { UserDefaults.standard.set(own, forKey: "own"); Player.shared.tune() } }
+    private(set) var own = (UserDefaults.standard.array(forKey: "own") as? [Double]).flatMap { $0.count == 10 ? $0 : nil } ?? Tones.flat { didSet { UserDefaults.standard.set(own, forKey: "own"); Player.shared.tune() } }
     /// The preset for each song Auto has looked at, by track id.
     private(set) var genres: [String: String] = [:]
     @ObservationIgnored private var asking: Set<String> = []
@@ -144,7 +153,6 @@ final class Sound {
 
     private init() {
         genres = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:]
-        if own.count != 10 { own = Tones.flat }
     }
 
     var on: Bool { choice != "flat" || headphones != "none" }

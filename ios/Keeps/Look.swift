@@ -278,8 +278,8 @@ struct SongRow: View {
         Button("Play next", image: ImageResource(name: "i.next", bundle: .main)) { player.playNext(track.id) }
         Button("Play last", image: ImageResource(name: "i.list-layout", bundle: .main)) { player.playLast(track.id) }
         Button("Play songs like this", image: ImageResource(name: "i.wand", bundle: .main)) { Task { await player.radio(track) } }
-        if library.isGuest(track.id) { Button("Save to library", image: ImageResource(name: "i.add", bundle: .main)) { library.keep(track.id); library.say("Saved to your library") } }
         Button("Add to playlist", image: ImageResource(name: "i.folder-plus", bundle: .main)) { Picker.shared.openInMiddle(track.id) }
+        if library.isGuest(track.id) { Button("Save to library", image: ImageResource(name: "i.add", bundle: .main)) { library.keep(track.id); library.say("Saved to your library") } }
         else if library.isHere(track.id) { Button("Remove download", image: ImageResource(name: "i.minus-circle", bundle: .main)) { library.offload([track.id]) } }
         else { Button("Download", image: ImageResource(name: "i.download", bundle: .main)) { library.bring([track.id]) } }
         Button("Copy YouTube link", image: ImageResource(name: "i.link", bundle: .main)) { library.copyLink(track) }

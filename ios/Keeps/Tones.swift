@@ -61,8 +61,10 @@ enum Tones {
     /// How much all the bands together change the level at one frequency, in dB. The usual biquad formulas.
     static func response(_ bands: [Band], at f: Double) -> Double {
         let rate = 48000.0, w = 2 * Double.pi * f / rate
+        let c1: Double = cos(w), c2: Double = cos(2 * w), s1: Double = sin(w), s2: Double = sin(2 * w)
         func size(_ x: Double, _ y: Double, _ z: Double) -> Double {
-            let re = x + y * cos(w) + z * cos(2 * w), im = y * sin(w) + z * sin(2 * w)
+            let re: Double = x + y * c1 + z * c2
+            let im: Double = y * s1 + z * s2
             return re * re + im * im
         }
         var sum = 0.0
@@ -96,7 +98,7 @@ enum Tones {
 
     /// What a title or artist gives away by itself.
     static func preset(words: String) -> String? {
-        words.range(of: #"\b(montagem|phonk|automotivo|funk|mtg|bruxaria)\b"#, options: [.regularExpression, .caseInsensitive]) == nil ? nil : "phonk"
+        words.range(of: #"\b(montagem|phonk|automotivo|mandel[aã]o|mtg|bruxaria)\b"#, options: [.regularExpression, .caseInsensitive]) == nil ? nil : "phonk"
     }
     /// The preset for a genre as Apple names it.
     static func preset(genre: String) -> String {
