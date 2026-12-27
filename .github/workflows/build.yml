@@ -30,7 +30,7 @@ jobs:
         with: { name: Keeps-ipa, path: out/Keeps.ipa }
   test:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

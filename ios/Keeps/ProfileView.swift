@@ -23,7 +23,7 @@ struct ProfileView: View {
                 }
                 Section("Appearance") {
                     SwiftUI.Picker("Appearance", selection: $appearance) { Text("System").tag(0); Text("Light").tag(1); Text("Dark").tag(2) }.pickerStyle(.segmented).labelsHidden()
-                    Toggle("Cover color in the player", isOn: $coverColor)
+                    Toggle("Cover color in the player", isOn: $coverColor).tint(.green)
                 }
                 Section {
                     NavigationLink { ConnectedApps() } label: {

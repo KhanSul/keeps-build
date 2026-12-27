@@ -63,9 +63,9 @@ final class KeepsTests: XCTestCase {
 
         // Tap: favorite, and nothing opens.
         app.swipeUp(); sleep(1)
-        let h = heart, p = h.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), was = h.value as? String
-        p.tap(); sleep(1)
-        XCTAssertNotEqual(h.value as? String, was)
+        let h = heart, p = h.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        p.tap()
+        XCTAssertTrue(app.staticTexts["1 song"].firstMatch.waitForExistence(timeout: 5), "it is in Favorites, which moves the rows down")
         XCTAssertFalse(app.staticTexts["Add to playlist"].exists)
 
         // Hold and let go in place: the list stays for ordinary taps.
@@ -327,7 +327,10 @@ final class KeepsTests: XCTestCase {
         launch(look: "1"); sleep(2); page(); shot("36-icon-page")
         app.buttons["Purple"].firstMatch.tap(); app.buttons["Aurora"].firstMatch.tap(); sleep(2); shot("37-icon-built")
         app.buttons["Use this icon"].tap(); sleep(3); shot("38-icon-changed")
-        app.terminate(); sleep(1); launch(look: "1"); sleep(2); page()
+        app.terminate(); sleep(1); launch(look: "1"); sleep(2)
+        let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["OK"].firstMatch
+        if ok.waitForExistence(timeout: 5) { ok.tap(); sleep(1) }
+        page()
         XCTAssertTrue(app.buttons["In use"].exists, "the icon stays changed")
     }
 }
