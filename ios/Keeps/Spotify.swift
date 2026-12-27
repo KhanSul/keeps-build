@@ -16,6 +16,16 @@ enum Spotify {
         return "\(text[kind])/\(text[id])"
     }
 
+    /// Every different song link in a text, as "track/…". Spotify on a computer copies selected songs as one link per line.
+    static func tracks(in text: String) -> [String] {
+        // A text field may run the lines together, so the next link counts as an end too.
+        let pattern = #"(?:open\.spotify\.com/(?:intl-[a-z-]+/)?track/|spotify:track:)([A-Za-z0-9]{22})(?=$|[^A-Za-z0-9]|https:|spotify:)"#
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var seen = Set<String>()
+        return re.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            .compactMap { m in Range(m.range(at: 1), in: text).map { "track/\(text[$0])" } }.filter { seen.insert($0).inserted }
+    }
+
     static func page(_ link: String) async throws -> Page {
         var base = "https://open.spotify.com"
         #if DEBUG

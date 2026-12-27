@@ -11,6 +11,8 @@ struct ProfileView: View {
     @State private var clearing = false
     @State private var backup: URL?
     @State private var year = false
+    @State private var taste = false
+    @State private var sound = false
 
     var body: some View {
         NavigationStack {
@@ -23,7 +25,9 @@ struct ProfileView: View {
                     }.frame(maxWidth: .infinity).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
                 Section {
-                    Button { year = true } label: { HStack { Text("Your year"); Spacer(); Glyph("right", 13).foregroundStyle(Color.soft) }.contentShape(Rectangle()) }
+                    row("Your year", "Songs, artists and every month so far") { year = true }
+                    row("Your taste", library.saved.genres.map { $0.isEmpty ? nil : $0.prefix(3).joined(separator: ", ") } ?? "Genres and artists for your suggestions") { taste = true }
+                    row("Sound", "Equalizer and headphones") { sound = true }
                     NavigationLink("Move from Spotify") { MoveView() }
                 }
                 Section("Appearance") {
@@ -58,6 +62,8 @@ struct ProfileView: View {
             }
             .font(.keeps(17)).foregroundStyle(Color.ink)
             .fullScreenCover(isPresented: $year) { YearView() }
+            .sheet(isPresented: $taste) { TastesView() }
+            .sheet(isPresented: $sound) { SoundView() }
             .task { backup = library.backup() }
             .scrollIndicators(.hidden).navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(.keeps(17, .medium)) } }
@@ -65,6 +71,17 @@ struct ProfileView: View {
                 Button("Remove all downloads", role: .destructive) { library.offload(library.tracks.map(\.id)) }
             }
         }
+    }
+}
+
+private extension ProfileView {
+    func row(_ name: String, _ words: String?, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) { Text(name); if let words { Text(words).font(.keeps(14)).foregroundStyle(Color.soft).lineLimit(1) } }
+                Spacer(); Glyph("right", 13).foregroundStyle(Color.soft)
+            }.contentShape(Rectangle())
+        }.accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityAddTraits(.isButton)
     }
 }
 
@@ -94,7 +111,7 @@ struct Logo: View {
     }
 }
 
-/// YouTube, Spotify and SoundCloud really work. The rest is for fun, and the page says so.
+/// Where songs come from, and other services to mark as your own.
 struct ConnectedApps: View {
     @AppStorage("connected") private var connected = Service.usual
     @State private var signingIn = false
@@ -108,12 +125,11 @@ struct ConnectedApps: View {
                     Button(account.on ? "Disconnect" : "Connect") { if account.on { Task { await account.disconnect() } } else { signingIn = true } }
                         .buttonStyle(Connect(on: account.on)).accessibilityLabel(account.on ? "Disconnect YouTube" : "Connect YouTube")
                 }
-                working(.spotify, "Playlists, albums and songs by link. Everything at once: Profile, Move from Spotify") { Glyph("tick", 18) }
+                NavigationLink { MoveView() } label: { working(.spotify, "Bring your playlists, liked songs and listening history") { EmptyView() } }
                 working(.soundcloud, "Single songs by link") { Glyph("tick", 18) }
-            } header: { Text("Working") } footer: { Text("Connected, YouTube's Music and Podcasts recommendations for you show in Discover. Saving from links works without an account. Songs from Spotify and SoundCloud links are found on YouTube. A Spotify link brings up to \(Spotify.most).").font(.keeps(13)) }
-            if !on.isEmpty { Section("Connected, just for fun") { ForEach(on) { row($0, true) } } }
+            } header: { Text("Sources") } footer: { Text("Connect YouTube to see your recommendations in Discover. Links work without an account, and songs from Spotify and SoundCloud are found on YouTube.").font(.keeps(13)) }
+            if !on.isEmpty { Section("Connected") { ForEach(on) { row($0, true) } } }
             if !off.isEmpty { Section("Not connected") { ForEach(off) { row($0, false) } } }
-            Section {} footer: { Text("These are only for show. Connecting them does nothing.").font(.keeps(13)) }
         }
         .font(.keeps(17)).foregroundStyle(Color.ink)
         .scrollIndicators(.hidden).navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)

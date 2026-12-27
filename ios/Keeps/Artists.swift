@@ -16,6 +16,18 @@ enum Artists {
     /// Whether a song by `artist` belongs to the one with this key, alone or together with others.
     static func matches(_ artist: String, _ k: String) -> Bool { key(artist) == k || parts(artist).contains { key($0) == k } }
 
+    static func first(_ artist: String) -> String { plain(artist.components(separatedBy: ", ")[0]) }
+
+    /// Everyone, by name. A song by several counts for the first of them.
+    static func everyone(_ songs: [(id: String, artist: String)]) -> [Group] {
+        var found: [String: Group] = [:]
+        for s in songs {
+            let name = first(s.artist)
+            if !name.isEmpty { found[key(name), default: Group(id: key(name), name: name, songs: [])].songs.append(s.id) }
+        }
+        return found.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// Artists with at least two songs, most songs first. "Marlo & the Quiet" stays one name, because neither half ever appears without the other.
     static func groups(_ songs: [(id: String, artist: String)]) -> [Group] {
         var found: [String: Group] = [:], whole: [String: [String]] = [:]

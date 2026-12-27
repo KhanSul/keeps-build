@@ -8,6 +8,9 @@ struct PlayerView: View {
     @State private var pull: CGFloat = 0
     private let videos = Videos.shared
     @State private var top = true
+    @State private var artist: String?
+    @State private var page: Extra?
+    enum Extra: String, Identifiable { case lyrics, sound; var id: String { rawValue } }
 
     var body: some View {
         let t = player.current.flatMap { library.track($0) }
@@ -36,7 +39,8 @@ struct PlayerView: View {
                     }
                     Spacer()
                     if let id = t?.id { HeartButton(song: id, size: 26).frame(width: 56, height: 56) }
-                }.padding(.leading, 28).padding(.trailing, 16).padding(.top, 24)
+                    if let t { more(t) }
+                }.padding(.leading, 28).padding(.trailing, 12).padding(.top, 24)
                 Scrubber(tint: Color.ink).padding(.horizontal, 28).padding(.top, 14)
                 HStack {
                     Button { player.toggleShuffle() } label: { Icon(name: "shuffle") }.foregroundStyle(player.shuffled ? Color.ink : Color.soft)
@@ -51,14 +55,19 @@ struct PlayerView: View {
                     Spacer()
                     Button { player.next() } label: { Icon(name: "next", size: 25, fill: true) }.accessibilityLabel("Next")
                     Spacer()
-                    Button { player.repeating = Player.Repeat(rawValue: (player.repeating.rawValue + 1) % 3)! } label: { Icon(name: player.repeating == .one ? "loop-one" : "loop") }
+                    Button { player.turnRepeat() } label: { Icon(name: player.repeating == .one ? "loop-one" : "loop") }
                         .foregroundStyle(player.repeating == .off ? Color.soft : Color.ink)
                         .accessibilityLabel("Repeat").accessibilityValue(["Off", "All", "One song"][player.repeating.rawValue])
                 }.padding(.horizontal, 20).padding(.top, 10)
                 LazyVStack(spacing: 0) {
                     let (next, again) = player.coming
-                    if !next.isEmpty { Heading("Up next"); queue(next) }
-                    if !again.isEmpty { Heading(next.isEmpty ? "Up next, from the start" : "From the start"); queue(again) }
+                    let own = next.lowerBound..<max(next.lowerBound, min(next.upperBound, player.grown ?? next.upperBound)), more = own.upperBound..<next.upperBound
+                    if !own.isEmpty { Heading("Up next"); queue(own) }
+                    if !more.isEmpty { Heading("Similar songs"); queue(more) }
+                    if player.repeating == .off {
+                        Toggle("Go on with similar songs", isOn: Binding(get: { player.goesOn }, set: { player.goesOn = $0 })).tint(.green).font(.keeps(16)).padding(.horizontal, 20).padding(.top, 18)
+                    }
+                    if !again.isEmpty { Heading(player.repeating == .off ? "Earlier in this list" : next.isEmpty ? "Up next, from the start" : "From the start"); queue(again) }
                     if next.isEmpty, again.isEmpty {
                         let rest = library.newest.filter { $0.id != t?.id }
                         if !rest.isEmpty {
@@ -75,6 +84,8 @@ struct PlayerView: View {
         .offset(y: pull)
         .gesture(PullDown(on: top, moved: { pull = $0 }, ended: { if $0 > 110 { open = false } else { withAnimation(.snappy) { pull = 0 } } }))
         .accessibilityIdentifier("player")
+        .sheet(item: Binding(get: { artist.map(Named.init) }, set: { artist = $0?.name })) { n in NavigationStack { OwnArtistView(name: n.name).spots() } }
+        .sheet(item: $page) { p in if p == .sound { SoundView() } else { LyricsView() } }
         // Turning the iPhone sideways opens the video large, and turning it back closes it.
         .onAppear { UIDevice.current.beginGeneratingDeviceOrientationNotifications() }
         .onDisappear { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
@@ -82,6 +93,23 @@ struct PlayerView: View {
             let o = UIDevice.current.orientation
             if o.isLandscape, player.film != nil { videos.full = true } else if o == .portrait { videos.full = false }
         }
+    }
+
+    private func more(_ t: Track) -> some View {
+        Menu {
+            if library.isGuest(t.id) { Button("Save to library", image: ImageResource(name: "i.add", bundle: .main)) { library.keep(t.id); library.say("Saved to your library") } }
+            Button("Lyrics", image: ImageResource(name: "i.microphone.fill", bundle: .main)) { page = .lyrics }
+            Button("Sound", image: ImageResource(name: "i.equalizer", bundle: .main)) { page = .sound }
+            Button("Play songs like this", image: ImageResource(name: "i.wand", bundle: .main)) { Task { await player.radio(t) } }
+            if !t.artist.isEmpty { Button("Go to artist", image: ImageResource(name: "i.user-circle", bundle: .main)) { artist = Artists.first(t.artist) } }
+            Button("Add to playlist", image: ImageResource(name: "i.folder-plus", bundle: .main)) { Picker.shared.openInMiddle(t.id) }
+            Menu {
+                ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) minutes") { player.sleep(minutes: m); library.say("Stops in \(m) minutes") } }
+                Button("At the end of this song") { player.sleepAfterThisSong(); library.say("Stops after this song") }
+                if player.sleepAt != nil || player.sleepAfterSong { Button("Turn off") { player.sleep(minutes: nil) } }
+            } label: { Label(player.sleepAt.map { "Sleep timer, \($0.formatted(date: .omitted, time: .shortened))" } ?? (player.sleepAfterSong ? "Sleep timer, after this song" : "Sleep timer"), image: "i.moon") }
+            if let u = URL(string: t.link) { ShareLink(item: u) { Label("Share", image: "i.up") } }
+        } label: { Icon(name: "more-horizontal", size: 22).frame(height: 56) }.accessibilityLabel("More for this song")
     }
 
     @ViewBuilder private var film: some View {
@@ -115,10 +143,12 @@ struct PlayerView: View {
 
     private func queue(_ places: Range<Int>) -> some View {
         ForEach(places, id: \.self) { i in
-            if player.queue.indices.contains(i), let s = library.track(player.queue[i]) { SongRow(track: s, swipes: false) { player.jump(to: i) } }
+            if player.queue.indices.contains(i), let s = library.track(player.queue[i]) { SongRow(track: s, remove: { player.skip(i) }, place: "Up next") { player.jump(to: i) } }
         }
     }
 }
+
+private struct Named: Identifiable { let name: String; var id: String { name } }
 
 /// Where the song is, and a way to go elsewhere in it.
 struct Scrubber: View {
@@ -129,12 +159,42 @@ struct Scrubber: View {
     var body: some View {
         let now = scrub ?? player.time
         VStack(spacing: 2) {
-            // The slider can write once more after the finger is up. That must not hold the time in place.
-            Slider(value: Binding(get: { now }, set: { if scrub != nil { scrub = $0; moved() } }), in: 0...max(1, player.duration)) { editing in
-                if editing { scrub = player.time } else if let s = scrub { player.seek(s); scrub = nil }
-            }.tint(tint).accessibilityLabel("Position").accessibilityValue(now.clock)
+            Bar(value: now, end: max(1, player.duration), tint: tint, words: now.clock) { scrub = $0; moved() } done: { if let s = $0 { player.seek(s) }; scrub = nil }
+                .frame(height: 31)
             HStack { Text(now.clock); Spacer(); Text("-" + max(0, player.duration - now).clock) }.font(.keeps(13)).foregroundStyle(tint.opacity(0.65))
         }
+    }
+}
+
+/// UIKit's slider, because SwiftUI's does not tell when a touch was taken away from it, and the time then stood still.
+private struct Bar: UIViewRepresentable {
+    let value: Double, end: Double, tint: Color, words: String
+    let moving: (Double) -> Void
+    let done: (Double?) -> Void
+
+    final class Coordinator: NSObject {
+        var of: Bar
+        init(_ t: Bar) { of = t }
+        /// VoiceOver moves it without a finger.
+        @objc func moved(_ s: UISlider) { if s.isTracking { of.moving(Double(s.value)) } else { of.done(Double(s.value)) } }
+        @objc func up(_ s: UISlider) { of.done(Double(s.value)) }
+        @objc func taken(_ s: UISlider) { of.done(nil) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context c: Context) -> UISlider {
+        let s = UISlider()
+        s.addTarget(c.coordinator, action: #selector(Coordinator.moved), for: .valueChanged)
+        s.addTarget(c.coordinator, action: #selector(Coordinator.up), for: [.touchUpInside, .touchUpOutside])
+        s.addTarget(c.coordinator, action: #selector(Coordinator.taken), for: .touchCancel)
+        s.accessibilityLabel = "Position"
+        s.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return s
+    }
+    func updateUIView(_ s: UISlider, context c: Context) {
+        c.coordinator.of = self
+        s.minimumTrackTintColor = UIColor(tint); s.maximumValue = Float(end)
+        if !s.isTracking { s.value = Float(value) }
+        s.accessibilityValue = words
     }
 }
 

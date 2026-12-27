@@ -11,6 +11,7 @@ struct Track: Codable, Identifiable, Hashable {
     var added: Double
     var art: String?
     var link: String { "https://www.youtube.com/watch?v=\(videoId ?? "")" }
+    var item: Item { Item(videoId: videoId, title: title, artist: artist, duration: duration, art: art) }
 }
 
 struct Item: Codable, Hashable, Identifiable {
@@ -105,6 +106,12 @@ struct Saved: Codable {
     var lastCopied: String?
     /// Newest first.
     var history: [Past]?
+    /// Songs played without being saved, from the weekly mix, Discover or a radio.
+    var guests: [Track]?
+    /// What the person says they like, asked once and changed in Profile.
+    var genres: [String]?
+    var artists: [Artist]?
+    var asked: Bool?
 
     /// Before version 2.3 there was no history, so it starts from what the library shows: each saved list, then every other song.
     mutating func startHistory() {

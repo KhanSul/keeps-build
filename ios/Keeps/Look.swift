@@ -204,6 +204,22 @@ struct PullDown: UIGestureRecognizerRepresentable {
     }
 }
 
+/// The song whose name is being changed. The question is asked once for all rows, because a row can scroll away under it.
+@MainActor @Observable final class Renaming { static let shared = Renaming(); var song: Track? }
+
+struct RenameSong: ViewModifier {
+    @State private var title = ""
+    @State private var artist = ""
+    func body(content: Content) -> some View {
+        let r = Renaming.shared
+        content.alert("Change name", isPresented: Binding(get: { r.song != nil }, set: { if !$0 { r.song = nil } }), presenting: r.song) { t in
+            TextField("Title", text: $title); TextField("Artist", text: $artist)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { Library.shared.rename(song: t.id, title, artist) }
+        }.onChange(of: r.song) { _, t in if let t { title = t.title; artist = t.artist } }
+    }
+}
+
 struct SongRow: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
@@ -212,6 +228,7 @@ struct SongRow: View {
     var remove: (() -> Void)?
     var place = "playlist"
     var swipes = true
+    var inset: CGFloat = 20
     let play: () -> Void
     @State private var x: CGFloat = 0
     private static let far: CGFloat = 110
@@ -254,13 +271,16 @@ struct SongRow: View {
             HeartButton(song: track.id).frame(width: 44, height: 52)
             Menu { menu } label: { Icon(name: "more-horizontal", size: 18).foregroundStyle(Color.soft) }.accessibilityLabel("More").accessibilityIdentifier("more \(track.title)")
         }
-        .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 5)
+        .padding(.leading, inset).padding(.trailing, 8).padding(.vertical, 5)
     }
 
     @ViewBuilder private var menu: some View {
         Button("Play next", image: ImageResource(name: "i.next", bundle: .main)) { player.playNext(track.id) }
+        Button("Play last", image: ImageResource(name: "i.list-layout", bundle: .main)) { player.playLast(track.id) }
+        Button("Play songs like this", image: ImageResource(name: "i.wand", bundle: .main)) { Task { await player.radio(track) } }
+        if library.isGuest(track.id) { Button("Save to library", image: ImageResource(name: "i.add", bundle: .main)) { library.keep(track.id); library.say("Saved to your library") } }
         Button("Add to playlist", image: ImageResource(name: "i.folder-plus", bundle: .main)) { Picker.shared.openInMiddle(track.id) }
-        if library.isHere(track.id) { Button("Remove download", image: ImageResource(name: "i.minus-circle", bundle: .main)) { library.offload([track.id]) } }
+        else if library.isHere(track.id) { Button("Remove download", image: ImageResource(name: "i.minus-circle", bundle: .main)) { library.offload([track.id]) } }
         else { Button("Download", image: ImageResource(name: "i.download", bundle: .main)) { library.bring([track.id]) } }
         Button("Copy YouTube link", image: ImageResource(name: "i.link", bundle: .main)) { library.copyLink(track) }
         Button(Videos.shared.here.contains(track.id) ? "Watch video" : "Save and watch video", image: ImageResource(name: "i.tv", bundle: .main)) { player.watch(track, among: library.around(track.id, library.newest)) }
@@ -268,6 +288,9 @@ struct SongRow: View {
             Button(Videos.shared.here.contains(track.id) ? "Delete video" : "Stop saving the video", image: ImageResource(name: "i.bin", bundle: .main)) { Videos.shared.delete(track.id) }
         }
         if let remove { Button("Remove from \(place)", image: ImageResource(name: "i.minus-circle", bundle: .main), action: remove) }
-        Button("Delete from library", image: ImageResource(name: "i.bin", bundle: .main), role: .destructive) { library.delete([track.id]) }
+        if !library.isGuest(track.id) {
+            Button("Change name", image: ImageResource(name: "i.edit", bundle: .main)) { Renaming.shared.song = track }
+            Button("Delete from library", image: ImageResource(name: "i.bin", bundle: .main), role: .destructive) { library.delete([track.id]) }
+        }
     }
 }

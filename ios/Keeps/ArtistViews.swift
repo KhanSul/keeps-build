@@ -53,6 +53,7 @@ private struct Back: View {
 
 struct AlbumView: View {
     @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
     let album: Album
     @State private var songs: [Item] = []
     @State private var problem: String?
@@ -66,11 +67,16 @@ struct AlbumView: View {
                 Text(([album.artist, album.year ?? ""].filter { !$0.isEmpty } + (songs.isEmpty ? [] : [songs.count.songs])).joined(separator: ", ")).font(.keeps(15)).foregroundStyle(Color.soft).padding(.horizontal, 20)
                 download.padding(.horizontal, 20).padding(.vertical, 16)
                 if let problem { Text(problem).foregroundStyle(Color.soft).padding(20) } else if songs.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(30) }
-                LazyVStack(spacing: 0) { ForEach(songs) { ItemRow(item: $0, album: songs) } }
+                LazyVStack(spacing: 0) { ForEach(songs) { ItemRow(item: $0, among: songs) } }
             }.padding(.bottom, 20)
         }
         .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).toolbar(.hidden, for: .navigationBar)
         .task { do { songs = try await YouTubeClient.shared.list(album.list).items } catch { problem = error.localizedDescription } }
+    }
+
+    /// Saved or not, the album can be played.
+    private var play: some View {
+        Button("Play") { let ids = library.visit(songs); if let first = ids.first { player.play(ids, from: first, shuffle: false) } }.buttonStyle(Pill(strong: true)).disabled(songs.isEmpty)
     }
 
     @ViewBuilder private var download: some View {
@@ -79,10 +85,20 @@ struct AlbumView: View {
             if let p = a.problem { Text(p).foregroundStyle(Color.soft); Button("Try again") { library.retry(a.id) }.buttonStyle(Pill(strong: true)).padding(.top, 8) }
             else { HStack(spacing: 10) { ProgressView(); Text(total.map { "\($0 - library.left(a)) of \($0.songs) saved" } ?? "Starting") }.frame(minHeight: 46) }
         } else if library.has(album) {
-            HStack(spacing: 8) { Glyph("tick", 18); Text("In your library, under Albums") }.frame(minHeight: 46)
+            HStack(spacing: 14) { play; HStack(spacing: 8) { Glyph("tick", 18); Text("In your library") }.accessibilityElement(children: .combine) }.frame(minHeight: 46)
         } else {
-            Button("Download album") { library.add(list: album.list, title: album.title) }.buttonStyle(Pill(strong: true))
+            HStack(spacing: 8) { play; Button("Download album") { library.add(list: album.list, title: album.title) }.buttonStyle(Pill()) }
         }
+    }
+}
+
+struct ArtistShelves: View {
+    let page: YouTubeClient.ArtistPage
+    var body: some View {
+        if !page.songs.isEmpty { Heading("Top songs"); ForEach(page.songs) { ItemRow(item: $0, among: page.songs) } }
+        if !page.albums.isEmpty { AlbumShelf(title: "Albums", albums: page.albums) }
+        if !page.singles.isEmpty { AlbumShelf(title: "Singles and EPs", albums: page.singles) }
+        if !page.alike.isEmpty { ArtistShelf(title: "Fans also like", artists: page.alike) }
     }
 }
 
@@ -98,10 +114,7 @@ struct ArtistView: View {
                 WebCover(url: artist.art, radius: 80).frame(width: 160).frame(maxWidth: .infinity)
                 Text(artist.name).font(.keeps(30, .bold)).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.top, 16)
                 if let page {
-                    if !page.albums.isEmpty { AlbumShelf(title: "Albums", albums: page.albums) }
-                    if !page.songs.isEmpty { Heading("Top songs"); ForEach(page.songs) { ItemRow(item: $0) } }
-                    if !page.singles.isEmpty { AlbumShelf(title: "Singles and EPs", albums: page.singles) }
-                    if !page.alike.isEmpty { ArtistShelf(title: "Fans also like", artists: page.alike) }
+                    ArtistShelves(page: page)
                     if page.albums.isEmpty, page.songs.isEmpty, page.singles.isEmpty { Text("YouTube Music has no songs by \(artist.name).").foregroundStyle(Color.soft).padding(20) }
                 } else if let problem { Text(problem).foregroundStyle(Color.soft).padding(20) } else { ProgressView().frame(maxWidth: .infinity).padding(30) }
             }.padding(.bottom, 20)

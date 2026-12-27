@@ -74,6 +74,10 @@ struct SaveToKeeps: AppIntent {
 struct KeepsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SaveToKeeps(), phrases: ["Save to \(.applicationName)"], shortTitle: "Save to Keeps", systemImageName: "heart")
+        AppShortcut(intent: PlayFavorites(), phrases: ["Play Favorites in \(.applicationName)", "Play my \(.applicationName) Favorites"], shortTitle: "Play Favorites", systemImageName: "heart.fill")
+        AppShortcut(intent: ShuffleFavorites(), phrases: ["Shuffle Favorites in \(.applicationName)", "Shuffle my \(.applicationName) Favorites"], shortTitle: "Shuffle Favorites", systemImageName: "shuffle")
+        AppShortcut(intent: PlayOrPause(), phrases: ["Play or pause \(.applicationName)"], shortTitle: "Play or pause", systemImageName: "playpause.fill")
+        AppShortcut(intent: NextSong(), phrases: ["Next song in \(.applicationName)"], shortTitle: "Next song", systemImageName: "forward.fill")
     }
 }
 
@@ -86,6 +90,7 @@ struct Root: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var place = Place.home
     @State private var adding = false
+    @State private var asking = false
 
     init() {
         let a = UITabBarItem.appearance()
@@ -122,11 +127,20 @@ struct Root: View {
                     .allowsHitTesting(library.undo != nil).transition(.opacity).zIndex(4)
             }
         }
+        .modifier(RenameSong())
         .ignoresSafeArea(.keyboard)
         .animation(.snappy(duration: 0.32), value: player.open)
         .animation(.easeOut(duration: 0.18), value: library.toast)
         .fullScreenCover(isPresented: Binding(get: { Videos.shared.full }, set: { Videos.shared.full = $0 })) { VideoView() }
         .sheet(isPresented: $adding, onDismiss: { library.clearFinished(); library.offered = nil }) { AddView() }
+        .sheet(isPresented: $asking) { TastesView(first: true) }
+        .onAppear {
+            #if DEBUG
+            // Only the test about it wants the question.
+            if ProcessInfo.processInfo.environment["KEEPS_TASTE"] == nil { return }
+            #endif
+            if library.asks { asking = true }
+        }
     }
 
     private func page(_ v: some View, _ title: String, _ icon: String, _ p: Place) -> some View {
@@ -149,6 +163,11 @@ struct Root: View {
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("mini")
+                    // Sideways goes to the next song or back, up opens the player.
+                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in
+                        let x = v.translation.width, y = v.translation.height
+                        if abs(x) > 60, abs(x) > abs(y) * 1.5 { x < 0 ? player.next() : player.previous() } else if y < -30 { player.open = true }
+                    })
                 HeartButton(song: id).frame(width: 44, height: 44)
                 Button { player.toggle() } label: {
                     if player.loading { ProgressView().frame(width: 44, height: 44) } else { Icon(name: player.playing ? "pause" : "play", size: 20, fill: true) }

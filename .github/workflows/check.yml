@@ -9,9 +9,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - run: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening}.swift ios/Checks/main.swift -o check && curl -sL -A "Mozilla/5.0" https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M -o page.html; ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip page.html
+      - run: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening,Mix,Tones,Lyrics}.swift ios/Checks/main.swift -o check && curl -sL -A "Mozilla/5.0" https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M -o page.html; ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip page.html
       - if: always()
         run: |
-          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift > log 2>&1 && R=0 || R=1
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift ios/Shared/*.swift > log 2>&1 && R=0 || R=1
           grep -E "error:|warning: (var|imm|unre)" log | sort -u || true
           exit $R

@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Brings everything over from Spotify, from the file Spotify gives people with their own data.
+/// Brings everything over from Spotify, from the file Spotify gives people with their own data. Lists and histories from elsewhere come in by the same button.
 struct MoveView: View {
     @Environment(Library.self) private var library
     @State private var choosing = false
@@ -11,6 +11,9 @@ struct MoveView: View {
     @State private var lists: Set<String> = []
     @State private var liked = true
     @State private var albums = true
+    /// When Spotify's page was opened to ask for the file, so that coming back shows where one was.
+    @AppStorage("askedSpotify") private var asked = 0.0
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Form {
@@ -19,26 +22,62 @@ struct MoveView: View {
             if let data { found(data) } else { steps }
         }
         .font(.keeps(17)).foregroundStyle(Color.ink)
-        .scrollIndicators(.hidden).navigationTitle("Move from Spotify").navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip, .json, .folder], allowsMultipleSelection: true) { r in
+        .scrollIndicators(.hidden).navigationTitle("Bring your Spotify").navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip, .json, .folder, .commaSeparatedText, .tabSeparatedText, .plainText], allowsMultipleSelection: true) { r in
             if case .success(let files) = r { Task { await read(files) } }
         }
+        .alert("Nothing to bring", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {} message: { Text(note ?? "") }
     }
 
     @ViewBuilder private var steps: some View {
-        Section {
-            step("Ask Spotify for your data", "On Spotify's privacy page, find Download your data and request Account data. For the years before the last one, request Extended streaming history as well.")
-            Link("Open Spotify's page", destination: URL(string: "https://www.spotify.com/account/privacy/")!)
+        Section("What comes over") {
+            comes(Glyph("heart", 18), "Playlists and liked songs, any number")
+            comes(Glyph("layers", 18), "Saved albums")
+            comes(Glyph("headphones", 18, fill: true), "Your listening history, for Your year")
         }
-        Section { step("Wait for Spotify's email", "It does not come at once. Download the file and leave it as it is, there is no need to unpack it.") }
         Section {
-            step("Choose the file here", "Keeps finds your playlists, liked songs, saved albums and what you listened to. The file stays on this iPhone.")
-            Button { choose() } label: { HStack { Text("Choose the file"); Spacer(); if reading { ProgressView() } } }.disabled(reading)
-        } footer: { if let note { Text(note).font(.keeps(14)).foregroundStyle(Color.heart) } }
+            step(1, "Ask Spotify for your file", "Under Download your data, tick Account data, and Extended streaming history for all years. Then confirm in the email Spotify sends.", done: asked > 0)
+            if asked > 0 { Text("Asked on \(Date(timeIntervalSince1970: asked).formatted(.dateTime.day().month(.wide)))").font(.keeps(15)).foregroundStyle(Color.soft) }
+            Button("Open Spotify's page") {
+                if asked == 0 { asked = Date().timeIntervalSince1970 }
+                openURL(URL(string: "https://www.spotify.com/account/privacy/")!)
+            }.buttonStyle(Pill(strong: asked == 0))
+        }
+        Section { step(2, "Wait for the email", "Spotify says how long it takes. Download the file and leave it zipped. If two files come, choose each one here.") }
+        Section {
+            step(3, "Choose the file here", "The file stays on this iPhone.")
+            chooser(strong: asked > 0)
+        }
+        Section("Only one playlist?") {
+            Text("Copy its link in Spotify and open Add. A link brings up to \(Spotify.most) songs.").font(.keeps(15))
+        }
+        Section("Longer than \(Spotify.most) songs") {
+            Text("In Spotify on a computer, select all the songs and copy them. Send that text to your iPhone, copy it there and paste it into Add. Or save the playlist as a CSV file with a playlist exporter and choose it here.").font(.keeps(15))
+            chooser()
+        }
+        Section("Listened somewhere else?") {
+            Text("YouTube Music: in Google Takeout, choose only YouTube history and set its format to JSON. Choose the zip Google sends here. Only YouTube Music and artist channels count, not ordinary videos. The file does not say how long each song played, so each counts as 3 minutes.").font(.keeps(15))
+            Link("Open Google Takeout", destination: URL(string: "https://takeout.google.com")!)
+            chooser()
+            Text("SoundCloud gives no file Keeps can read. Links to single songs work in Add.").font(.keeps(15))
+        }
     }
 
-    private func step(_ title: String, _ words: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) { Text(title).font(.keeps(17, .medium)); Text(words).font(.keeps(15)).foregroundStyle(Color.soft) }.padding(.vertical, 4)
+    private func comes(_ glyph: Glyph, _ words: String) -> some View {
+        HStack(spacing: 14) { glyph; Text(words).font(.keeps(16)) }
+    }
+
+    private func step(_ n: Int, _ title: String, _ words: String, done: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Group { if done { Glyph("tick", 16) } else { Text("\(n)").font(.keeps(15, .bold)) } }
+                .foregroundStyle(Color.ground).frame(width: 30, height: 30).background(Color.ink, in: Circle())
+            VStack(alignment: .leading, spacing: 4) { Text(title).font(.keeps(17, .medium)); Text(words).font(.keeps(15)).foregroundStyle(Color.soft) }
+        }.padding(.vertical, 4)
+    }
+
+    private func chooser(strong: Bool = false) -> some View {
+        Button { choose() } label: { HStack(spacing: 8) { Text("Choose the file"); if reading { ProgressView() } }.frame(maxWidth: .infinity) }
+            .buttonStyle(Pill(strong: strong)).disabled(reading)
     }
 
     @ViewBuilder private func found(_ d: SpotifyData) -> some View {
@@ -63,7 +102,8 @@ struct MoveView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 if !d.year.isEmpty || !d.all.isEmpty { Text("What you listened to is saved. See it in Profile, under Your year.") }
-                if songs > 0 { Text("The songs come from YouTube and take about \((songs * 3_500_000).fileSize). Keep Keeps open while it looks them up. If you close it, it goes on next time.") }
+                if !d.tube.isEmpty { Text("Your YouTube listening is saved for Your year. The file does not say how long each song played, so each counts as 3 minutes.") }
+                if songs > 0 { Text("The songs come from YouTube and take about \((songs * 3_500_000).fileSize). Leave the app open while it looks them up. If you close it, it goes on next time.") }
             }.font(.keeps(14))
         }.tint(Color.ink)
     }
@@ -96,15 +136,15 @@ struct MoveView: View {
             var d = SpotifyData()
             for f in files {
                 let open = f.startAccessingSecurityScopedResource(); defer { if open { f.stopAccessingSecurityScopedResource() } }
-                let inside = (FileManager.default.enumerator(at: f, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "json" }
+                let inside = (FileManager.default.enumerator(at: f, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { ["json", "csv", "tsv", "txt"].contains($0.pathExtension.lowercased()) }
                 for u in inside.isEmpty ? [f] : inside {
                     guard let raw = try? Data(contentsOf: u) else { continue }
-                    if raw.starts(with: [0x50, 0x4B]) { for z in Zip.files(raw) { d.read(z.data) } } else { d.read(raw) }
+                    if raw.starts(with: [0x50, 0x4B]) { for z in Zip.files(raw) { d.read(z.data, name: z.name) } } else { d.read(raw, name: u.lastPathComponent) }
                 }
             }
             return d
         }.value
-        guard !d.empty else { note = "This is not Spotify's data file. Choose the zip file from Spotify's email."; return }
+        guard !d.empty else { note = "Choose the zip from Spotify or Google, or a CSV or text list of songs. From Google, the history must be in JSON."; return }
         await Listening.shared.keep(d)
         lists = Set(d.lists.map(\.id)); liked = true; albums = true; data = d
     }

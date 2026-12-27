@@ -228,6 +228,14 @@ actor YouTubeClient {
         return Self.unique(Self.rows(try await ask(Self.music, "browse", ["browseId": list], visitor: visitor)))
     }
 
+    /// Songs of a genre. When its playlist is gone, whichever playlist YouTube Music puts forward for that name.
+    func genre(_ name: String) async throws -> [Item] {
+        if let known = Taste.list(name) { do { return try await list(known).items } catch let t as Trouble { if !t.final { throw t } } }
+        let o = try await ask(Self.music, "search", ["query": name, "params": "EgeKAQQoADgBahIQBBADEAUQCRAKEBUQEBAOEBE%3D"], visitor: visitor)
+        guard let id = Self.find(Self.listRow, in: o).map(Self.target).first(where: { $0.hasPrefix("VL") }) else { return [] }
+        return try await list(String(id.dropFirst(2))).items
+    }
+
     struct List: Sendable { var title: String; var items: [Item] }
 
     /// Every song of a playlist or album. YouTube hands out 100 at a time. The mark for the next 100 is inside the song shelf;

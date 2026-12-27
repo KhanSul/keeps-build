@@ -161,6 +161,20 @@ class StubTest(unittest.TestCase):
         self.assertEqual(self.media(7, "v2", "0-9")[0], 200)
         self.assertGreaterEqual(time.monotonic() - started, 3.9)
 
+    def test_lyrics(self):
+        def ask(path):
+            status, _, body = self.get("/api/" + path)
+            return status, json.loads(body)
+
+        status, found = ask("get?track_name=Harbour+Lights&artist_name=Ines+Okafor&duration=60")
+        self.assertEqual((status, found["duration"]), (200, 60))
+        self.assertIn("[00:01.00]", found["syncedLyrics"])
+        self.assertIsNone(ask("get?track_name=Paper+Lanterns&artist_name=x")[1]["syncedLyrics"])
+        self.assertTrue(ask("get?track_name=Undertow&artist_name=x")[1]["instrumental"])
+        self.assertEqual(ask("get?track_name=Small+Hours&artist_name=x")[0], 404)
+        self.assertEqual(ask("search?track_name=Small+Hours&artist_name=x"), (200, []))
+        self.assertEqual(len(ask("search?q=Ines+Okafor+Harbour+Lights")[1]), 1)
+
     def test_log(self):
         self.post("search", "v9", query="x")
         self.media(1, "v2", "0-1")

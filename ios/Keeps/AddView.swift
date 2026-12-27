@@ -38,7 +38,7 @@ struct AddView: View {
                     }
                 }
                 if let note { Text(note).foregroundStyle(Color.soft).padding(.horizontal, 20) }
-                if !found.isEmpty { Heading("Results"); ForEach(found) { ItemRow(item: $0) } }
+                if !found.isEmpty { Heading("Results"); ForEach(found) { ItemRow(item: $0, saves: true) } }
                 ForEach(library.saved.adding) { AddingRow(adding: $0) }
                 let now = Set(library.saved.adding.map(\.id)), past = (library.saved.history ?? []).filter { !now.contains($0.id) }
                 if !past.isEmpty { Heading("History"); LazyVStack(spacing: 0) { ForEach(past) { PastRow(past: $0) } } }
@@ -138,12 +138,12 @@ struct AddingRow: View {
     }
 
     private func listWords(_ songs: [String]?, _ total: Int, _ left: Int) -> String {
-        if let n = adding.next, let of = adding.of { return "Finding the songs on YouTube, \(library.finding[adding.id]?.done ?? n) of \(of). Keep Keeps open" }
+        if let n = adding.next, let of = adding.of { return "Finding the songs on YouTube, \(library.finding[adding.id]?.done ?? n) of \(of). Leave the app open" }
         guard let songs else { return library.finding[adding.id].map { "Finding the songs on YouTube, \($0.done) of \($0.of)" } ?? "Reading the playlist" }
         if left > 0 { return "\(total - left) of \(total.songs) saved" }
         let lost = songs.filter { !library.isHere($0) }.count
         if adding.cut == true {
-            let more = "Spotify only shows the first \(Spotify.most) songs of a playlist. For the rest, put them in a second playlist."
+            let more = "A link shows only the first \(Spotify.most) songs. To bring them all, see Profile, Move from Spotify."
             return "Saved, \(total.songs). " + (adding.missing.map { "Not on YouTube: " + $0.joined(separator: "; ") + ". " } ?? "") + more
         }
         if let m = adding.missing { return "Saved, \(total.songs). Not on YouTube: " + m.joined(separator: "; ") }

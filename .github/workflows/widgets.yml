@@ -1,0 +1,35 @@
+# The app with its widget extension, on every kind of Mac at once. The first one ready is used.
+name: Widgets
+on: { push: { branches: [widgets] } }
+permissions: { contents: read }
+jobs:
+  widgets:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-26, macos-26-intel, macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+          cd ios && xcodegen generate --spec widgets.yml
+          xcodebuild -project Keeps.xcodeproj -scheme Keeps -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath ../dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | grep -E 'error:|BUILD|\*\*' || true
+          app=../dd/Build/Products/Release-iphoneos/Keeps.app
+          ext="$app/PlugIns/KeepsWidgets.appex"
+          test -f "$app/Keeps" && test -f "$ext/KeepsWidgets"
+          # An unsigned build carries no entitlements. An ad-hoc signature does, for the sideloading tool to read. Inner one first.
+          codesign -f -s - --entitlements Widgets/Widgets.entitlements "$ext"
+          codesign -f -s - --entitlements Widgets/App.entitlements "$app"
+          for b in "$ext" "$app"; do
+            echo "== $b"; codesign -d --entitlements - "$b"
+            codesign -d --entitlements - "$b" 2>/dev/null | grep group.app.keeps.personal >/dev/null
+          done
+          echo "== PlugIns"; ls -laR "$app/PlugIns"
+          mkdir -p ../out/Payload && cp -R "$app" ../out/Payload/
+          cd ../out && zip -qry Keeps.ipa Payload && ls -la Keeps.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: "Keeps-widgets-${{ matrix.os }}", path: out/Keeps.ipa }

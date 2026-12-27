@@ -4,7 +4,7 @@ import Observation
 import UIKit
 
 @MainActor @Observable
-final class Player: NSObject, AVAudioPlayerDelegate {
+final class Player: NSObject {
     static let shared = Player()
     enum Repeat: Int { case off, all, one }
 
@@ -25,8 +25,19 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     var duration: Double { film != nil ? filmLength : audio?.duration ?? current.flatMap { Library.shared.track($0)?.duration } ?? 0 }
     /// Places in the queue in the order they come: after this song, then from the start again.
     var coming: (next: Range<Int>, again: Range<Int>) { queue.isEmpty ? (0..<0, 0..<0) : (index + 1..<queue.count, 0..<index) }
+    /// The place from which on Keeps itself added songs that go well with the last one.
+    private(set) var grown: Int?
+    /// Whether it does that.
+    var goesOn = UserDefaults.standard.object(forKey: "goesOn") as? Bool ?? true { didSet { UserDefaults.standard.set(goesOn, forKey: "goesOn"); if goesOn { Task { await grow() } } else { shrink() } } }
+    /// When to go quiet: at a time, or when this song ends.
+    private(set) var sleepAt: Date?
+    private(set) var sleepAfterSong = false
+    func sleep(minutes: Int?) { sleepAt = minutes.map { Date().addingTimeInterval(Double($0) * 60) }; sleepAfterSong = false }
+    func sleepAfterThisSong() { sleepAt = nil; sleepAfterSong = true }
 
-    @ObservationIgnored private var audio: AVAudioPlayer?
+    @ObservationIgnored private var audio: (any Sounding)?
+    /// The song the equalizer could not open, so it is not tried again at every touch of a slider.
+    @ObservationIgnored private var unfit: String?
     @ObservationIgnored private var filmLength = 0.0
     @ObservationIgnored private var original: [String] = []
     @ObservationIgnored private var timer: Timer?
@@ -37,12 +48,15 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var heard = 0.0
     @ObservationIgnored private var noted = 0.0
     @ObservationIgnored private var resumeAfterCall = false
+    /// Songs put after the current one by hand, so the second lands behind the first.
+    @ObservationIgnored private var lined = (after: "", count: 0)
 
     private override init() {
         super.init()
         let d = UserDefaults.standard
         queue = d.stringArray(forKey: "queue") ?? []
-        original = queue
+        original = d.stringArray(forKey: "original") ?? queue
+        shuffled = d.bool(forKey: "shuffled"); repeating = Repeat(rawValue: d.integer(forKey: "repeating")) ?? .off
         index = d.integer(forKey: "queueIndex")
         time = d.double(forKey: "queueTime")
         if !queue.indices.contains(index) { queue = []; index = 0; time = 0 }
@@ -66,6 +80,15 @@ final class Player: NSObject, AVAudioPlayerDelegate {
             // Headphones came out: go quiet, as every music app does.
             if why == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { MainActor.assumeIsolated { self?.pause() } }
         }
+        // The system's sound service started over, and what was made before it is silent.
+        n.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.audio != nil else { return }
+                let go = self.playing, at = self.time
+                self.pause()
+                Task { await self.load(autoplay: go, at: at) }
+            }
+        }
     }
 
     // MARK: Choosing what plays
@@ -73,7 +96,7 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     func play(_ ids: [String], from id: String? = nil, shuffle: Bool? = nil) {
         guard !ids.isEmpty else { return }
         if let shuffle { shuffled = shuffle }
-        original = ids
+        original = ids; grown = nil
         let first = id ?? (shuffled ? ids.randomElement()! : ids[0])
         if shuffled { queue = [first] + ids.filter { $0 != first }.shuffled(); index = 0 }
         else { queue = ids; index = ids.firstIndex(of: first) ?? 0 }
@@ -98,14 +121,59 @@ final class Player: NSObject, AVAudioPlayerDelegate {
 
     func playNext(_ id: String) {
         if queue.isEmpty { play([id]); return }
-        queue.insert(id, at: index + 1); original.append(id)
+        if lined.after != current { lined = (current ?? "", 0) }
+        queue.insert(id, at: min(queue.count, index + 1 + lined.count)); lined.count += 1
+        original.insert(id, at: (current.flatMap { original.firstIndex(of: $0) } ?? original.count - 1) + 1)
+        if let g = grown { grown = g + 1 }
         Library.shared.say("Plays next"); store()
+    }
+
+    func playLast(_ id: String) {
+        if queue.isEmpty { play([id]); return }
+        shrink(); queue.append(id); original.append(id)
+        Library.shared.say("Added to the end of Up next"); store()
+    }
+
+    /// Takes one place out of what is coming, not the song out of the library.
+    func skip(_ place: Int) {
+        guard queue.indices.contains(place), place != index else { return }
+        let id = queue.remove(at: place)
+        if place < index { index -= 1 }
+        if let g = grown, place < g { grown = g - 1 }
+        if let i = original.lastIndex(of: id) { original.remove(at: i) }
+        store()
+    }
+
+    /// Songs that go well with this one, without saving them.
+    func radio(_ t: Track) async {
+        guard let v = t.videoId else { return }
+        Library.shared.say("Finding songs like \(t.title)")
+        do {
+            let ids = Library.shared.visit([t.item] + (try await YouTubeClient.shared.radio(v)))
+            guard ids.count > 1 else { throw Trouble(text: "YouTube Music has no songs like this one.") }
+            play(ids, from: t.id, shuffle: false)
+        } catch { Library.shared.say(error.localizedDescription) }
+    }
+
+    /// On the last song of a list, looks for similar ones to follow it. Early, so they are ready with the screen locked.
+    private func grow() async {
+        guard goesOn, repeating == .off, let id = current, index == queue.count - 1, let v = Library.shared.track(id)?.videoId else { return }
+        let hold = UIApplication.shared.beginBackgroundTask(); defer { UIApplication.shared.endBackgroundTask(hold) }
+        guard let found = try? await YouTubeClient.shared.radio(v), goesOn, repeating == .off, current == id, index == queue.count - 1 else { return }
+        let new = Library.shared.visit(Array(found.filter { $0.videoId.map { !queue.contains("yt_" + $0) } ?? false }.prefix(25)))
+        guard let first = new.first else { return }
+        grown = queue.count; queue += new; original += new; store()
+        _ = await Library.shared.ensureHere(first)
+    }
+    private func shrink() {
+        guard let g = grown, g > index, g <= queue.count else { return }
+        let gone = Set(queue[g...]); queue.removeSubrange(g...); original.removeAll { gone.contains($0) && !queue.contains($0) }; grown = nil; store()
     }
 
     func jump(to position: Int) { guard queue.indices.contains(position) else { return }; index = position; Task { await load(autoplay: true) } }
 
     func toggleShuffle() {
-        shuffled.toggle()
+        shuffled.toggle(); shrink(); grown = nil
         guard let c = current else { return }
         if shuffled { queue = [c] + original.filter { $0 != c }.shuffled(); index = 0 }
         else { queue = original; index = original.firstIndex(of: c) ?? 0 }
@@ -113,16 +181,21 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     }
 
     func forget(_ id: String) {
-        if current == id { stop() }
-        let c = current
+        let heardNow = current == id, go = heardNow && playing
+        if heardNow { stop() }
+        // The one after it takes its place and plays on.
+        let place = queue.prefix(index).filter { $0 != id }.count
+        if let g = grown { grown = queue.prefix(g).filter { $0 != id }.count }
         queue.removeAll { $0 == id }; original.removeAll { $0 == id }
-        index = c.flatMap { queue.firstIndex(of: $0) } ?? 0
+        index = place < queue.count ? place : 0
         store()
+        if go, place < queue.count { Task { await load(autoplay: true) } }
     }
 
     // MARK: Transport
 
     func toggle() { playing ? pause() : play() }
+    func turnRepeat() { repeating = Repeat(rawValue: (repeating.rawValue + 1) % 3)!; if repeating == .off { Task { await grow() } } else { shrink() }; store() }
 
     func play() {
         guard film != nil || audio != nil else { Task { await load(autoplay: true, at: time) }; return }
@@ -144,7 +217,7 @@ final class Player: NSObject, AVAudioPlayerDelegate {
 
     func pause() { note(); audio?.pause(); film?.pause(); playing = false; timer?.invalidate(); tick(); info(); store() }
 
-    private func close() { audio?.stop(); audio = nil; film?.pause(); film = nil }
+    private func close() { audio?.onEnd = nil; audio?.stop(); audio = nil; film?.pause(); film = nil }
 
     func stop() { fresh(nil); close(); playing = false; loading = false; time = 0; timer?.invalidate(); info() }
 
@@ -203,8 +276,7 @@ final class Player: NSObject, AVAudioPlayerDelegate {
                     guard mine == request else { return }
                     filmLength = length; film = f
                 } else {
-                    let a = try AVAudioPlayer(contentsOf: Files.audio(t))
-                    a.delegate = self; a.prepareToPlay()
+                    let a = try sounding(t)
                     if start > 0, start < a.duration - 1, skipped == 0 { a.currentTime = start }
                     audio = a
                 }
@@ -220,43 +292,72 @@ final class Player: NSObject, AVAudioPlayerDelegate {
             if autoplay { play() }
             store()
             // Have the next song ready before this one ends, so playback carries on with the screen locked.
-            if queue.indices.contains(index + 1) { let next = queue[index + 1]; Task { _ = await Library.shared.ensureHere(next) } }
+            if queue.indices.contains(index + 1) { let next = queue[index + 1]; Task { _ = await Library.shared.ensureHere(next) } } else { Task { await grow() } }
             return
         }
         info()
     }
 
-    nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully ok: Bool) {
-        Task { @MainActor in
-            guard p === self.audio else { return }
-            self.ended()
+    /// The plain player while the sound is flat. The equalizer otherwise, unless it cannot read the file rightly.
+    private func sounding(_ t: Track) throws -> any Sounding {
+        Sound.shared.learn(t)
+        let plain = try FileSound(Files.audio(t))
+        var made: any Sounding = plain
+        if Sound.shared.on {
+            let eq = try? EngineSound(Files.audio(t), Sound.shared.bands)
+            if let eq, abs(eq.duration - plain.duration) <= 2 { made = eq } else { eq?.stop(); unfit = t.id }
         }
+        made.onEnd = { [weak self] in self?.ended() }
+        return made
     }
 
-    private func ended() { if repeating == .one { fresh(hearing); seek(0); play() } else { next(byHand: false) } }
+    /// A sound setting changed. New gains are heard at once. Only turning the equalizer on or off changes what plays the file, at the same place.
+    func tune() {
+        guard let id = current, let t = Library.shared.track(id) else { return }
+        Sound.shared.learn(t)
+        guard let old = audio else { return }
+        let on = Sound.shared.on
+        if on, let eq = old as? EngineSound { eq.set(Sound.shared.bands); return }
+        guard old is EngineSound || (on && unfit != id), let new = try? sounding(t) else { return }
+        let at = old.currentTime
+        old.onEnd = nil; old.stop()
+        new.currentTime = at; audio = new
+        if playing, !new.play() { pause() }
+    }
+
+    private func ended() {
+        if sleepAfterSong {
+            sleepAfterSong = false; pause()
+            if index + 1 < queue.count { index += 1; Task { await load(autoplay: false) } } else { seek(0) }
+            return
+        }
+        if repeating == .one { fresh(hearing); seek(0); play() } else { next(byHand: false) }
+    }
 
     private func startTimer() {
         timer?.invalidate()
-        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if let self { if self.playing { self.heard += 0.5 }; self.tick() } } }
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if let self { if self.playing { self.heard += 0.5; if self.heard == 5, let c = self.current { Library.shared.heard(c) } }; self.tick() } } }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
 
     private func tick() {
         guard let now = film?.currentTime().seconds ?? audio?.currentTime, now.isFinite else { return }
         time = now
+        if let s = sleepAt, s <= .now { sleepAt = nil; if playing { pause(); Library.shared.say("Good night"); return } }
         // Half a song, or half a minute, counts as listening to it.
-        if playing, !counted, time > min(30, duration / 2), let c = current { counted = true; Library.shared.played(c) }
+        if playing, !counted, heard > min(30, duration / 2), let c = current { counted = true; Library.shared.played(c) }
         if playing, Int(time) % 10 == 0 { store() }
     }
 
     private func store() {
         let d = UserDefaults.standard
-        d.set(queue, forKey: "queue"); d.set(index, forKey: "queueIndex"); d.set(time, forKey: "queueTime")
+        d.set(queue, forKey: "queue"); d.set(original, forKey: "original"); d.set(shuffled, forKey: "shuffled"); d.set(repeating.rawValue, forKey: "repeating"); d.set(index, forKey: "queueIndex"); d.set(time, forKey: "queueTime")
     }
 
     // MARK: Lock screen and headphones
 
     private func info() {
+        Shown.update()
         let c = MPNowPlayingInfoCenter.default()
         guard let id = current, let t = Library.shared.track(id) else { c.nowPlayingInfo = nil; return }
         var i: [String: Any] = [MPMediaItemPropertyTitle: t.title, MPMediaItemPropertyArtist: t.artist,

@@ -14,7 +14,7 @@ workflows:
     environment: { xcode: latest }
     scripts:
       - name: Checks
-        script: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip
+        script: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening,Mix,Tones,Lyrics}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip
       - name: Compile
         script: |
           xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift > log 2>&1 && R=0 || R=1

@@ -35,6 +35,10 @@ SONGS = {
     for n, (t, a, al, s) in enumerate(TRACKS, 1)
 }
 
+# only in genre playlists, so the weekly mix has songs that are new
+GENRE = {f"genresong{n:02}": {**SONGS[f"keepsong{n:03}"], "id": f"genresong{n:02}", "title": f"New song {n}", "artist": f"New artist {n}"} for n in range(1, 9)}
+ALL = SONGS | GENRE
+
 
 VIDEO = (FIXTURES / "v.mp4").read_bytes()
 EXPORT = (FIXTURES / "spotify.zip").read_bytes()   # a small made-up Spotify data export
@@ -56,6 +60,24 @@ def spotify(base, kind):
     entity["coverArt"] = {"sources": [{"url": f"{base}/img/keepsong002.jpg", "width": 640, "height": 640}]}
     data = {"props": {"pageProps": {"state": {"data": {"entity": entity}}}}}
     return f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script></html>'.encode()
+
+
+# LRCLIB, with invented words: one song with timed lines, one with plain ones, one instrumental.
+LYRICS = {
+    "Harbour Lights": dict(syncedLyrics="[00:01.00] The stub sings its first line\n[00:06.00] Then a second one follows\n"
+                                       "[00:11.00]\n[00:16.00] A third after the break\n[00:30.00] And a last one to tap",
+                           plainLyrics="The stub sings its first line\nThen a second one follows"),
+    "Paper Lanterns": dict(plainLyrics="Words without any timing\nwritten for a test"),
+    "Undertow": dict(instrumental=True),
+}
+
+
+def lyrics(query):
+    """The records that fit a question to /api/get or /api/search."""
+    asked = f"{query.get('track_name', '')} {query.get('q', '')}".casefold()
+    return [{"trackName": s["title"], "artistName": s["artist"], "duration": float(query.get("duration", s["seconds"])),
+             "instrumental": False, "plainLyrics": None, "syncedLyrics": None, **LYRICS[s["title"]]}
+            for s in SONGS.values() if s["title"] in LYRICS and s["title"].casefold() in asked]
 
 
 def signed_in(headers):
@@ -206,9 +228,9 @@ def player(base, video, visitor):
 
     if video == "agerestrict":
         return playability("LOGIN_REQUIRED", "Sign in to confirm your age")
-    if video not in SONGS:
+    if video not in ALL:
         return playability("ERROR", "This video is unavailable")
-    song = SONGS[video]
+    song = ALL[video]
     url = f"{base}/videoplayback?id={video}&v={visitor}"
 
     def fmt(itag, mime, bitrate, link, size=len(song["audio"])):
@@ -278,6 +300,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(nest([{"navigationEndpoint": {"browseEndpoint": {"browseId": "VLchart"}}}]))
         elif path == "/youtubei/v1/browse" and data.get("browseId") == "VLchart":
             self.reply(rows(base, SONGS.values()))
+        elif path == "/youtubei/v1/browse" and str(data.get("browseId")).startswith("VLRDCLAK5uy_"):
+            self.reply(nest([{"musicPlaylistShelfRenderer": {"contents": rows(base, GENRE.values())}}]))
         elif path == "/youtubei/v1/browse" and data.get("browseId") == "VLPLroadsongs":
             self.reply(playlist(base, 1))
         elif path == "/youtubei/v1/browse" and data.get("continuation") == "page2":
@@ -296,6 +320,11 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.state.lock:
                 return self.reply(list(self.server.state.log))
         self.record(query.get("v", "-"))
+        if url.path == "/api/get":
+            found = lyrics(query)
+            return self.reply(found[0]) if found else self.reply({"name": "TrackNotFound", "statusCode": 404}, code=404)
+        if url.path == "/api/search":
+            return self.reply(lyrics(query))
         if url.path.startswith("/embed/"):
             return self.reply(spotify(f"http://localhost:{self.server.server_port}", url.path.split("/")[2]), "text/html; charset=utf-8")
         if url.path == "/spotify.zip":
@@ -310,15 +339,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(f"""<html><script>const c={{LOGGED_IN:{known},SESSION_INDEX:"0",INNERTUBE_CONTEXT:{{client:{{hl:"ru"}}}}}};
                 window.ytcfg={{get:k=>c[k]}}</script>Home</html>""".encode(), "text/html")
         cover = re.fullmatch(r"/img/(\w+)\.jpg", url.path)
-        if cover and cover[1] in SONGS:
-            self.reply(SONGS[cover[1]]["cover"], "image/jpeg")
-        elif url.path == "/videoplayback" and query.get("id") in SONGS:
+        if cover and cover[1] in ALL:
+            self.reply(ALL[cover[1]]["cover"], "image/jpeg")
+        elif url.path == "/videoplayback" and query.get("id") in ALL:
             self.media(query)
         else:
             self.reply({}, code=404)
 
     def media(self, query):
-        song = SONGS[query["id"]]
+        song = ALL[query["id"]]
         body = VIDEO if query.get("itag") == "136" else song["audio"]
         size = len(body)
         asked = re.fullmatch(r"(\d+)-(\d+)", query.get("range", ""))

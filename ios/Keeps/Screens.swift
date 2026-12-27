@@ -1,116 +1,39 @@
 import SwiftUI
 
-/// Favorites, one tap from the start: open the list, or play it.
-struct FavoritesCard: View {
-    @Environment(Library.self) private var library
-    @Environment(Player.self) private var player
-    var body: some View {
-        let ids = library.songs(library.saved.likes).map(\.id)
-        HStack(spacing: 0) {
-            NavigationLink(value: Library.favorites) {
-                HStack(spacing: 16) {
-                    ArtCover(art: .favorites, radius: 16, side: 104).frame(width: 104)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Favorites").font(.keeps(23, .bold))
-                        Text(ids.isEmpty ? "Tap the heart on a song" : ids.count.songs).font(.keeps(15)).foregroundStyle(Color.soft)
-                    }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            if !ids.isEmpty {
-                Button { player.play(ids) } label: { Glyph("play", 21, fill: true).foregroundStyle(Color.ground).frame(width: 54, height: 54).background(Color.ink, in: Circle()) }
-                    .buttonStyle(.plain).accessibilityLabel("Play Favorites")
-            }
-        }.padding(.horizontal, 20).padding(.top, 14)
-    }
-}
-
-struct HomeView: View {
-    @Environment(Library.self) private var library
-    @Environment(Player.self) private var player
-    @State private var profile = false
-
-    var body: some View {
-        NavigationStack {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("Home").font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Button { profile = true } label: { Avatar().frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel("Profile")
-                    }.padding(.leading, 20).padding(.trailing, 10).padding(.top, 14)
-                    if library.tracks.isEmpty { empty } else {
-                        FavoritesCard().padding(.bottom, 10)
-                        let likes = library.songs(library.saved.likes)
-                        // Sideways, so a new favorite never moves the rows below under the finger.
-                        if !likes.isEmpty { shelf(Array(likes.prefix(20)), from: likes) }
-                        if let year = Listening.shared.season { YearCard(year: year) }
-                        let most = Array(library.mostPlayed.prefix(12))
-                        if most.count > 2 { Heading("Most played"); shelf(most) }
-                        Heading("Recently added")
-                        let new = Array(library.newest.prefix(20))
-                        ForEach(new) { t in SongRow(track: t) { player.play(library.around(t.id, new), from: t.id) } }
-                    }
-                }.padding(.bottom, 20)
-            }
-            .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { PlaylistView(id: $0) }
-        }
-        .task { await Listening.shared.load() }
-        .sheet(isPresented: $profile) { ProfileView() }
-    }
-
-    private var empty: some View {
-        Text("Copy a YouTube link, then tap Add. The song is saved on this iPhone with its name and cover.")
-            .font(.keeps(18)).foregroundStyle(Color.soft).padding(20)
-    }
-
-    private func shelf(_ songs: [Track], from all: [Track]? = nil) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(songs) { t in
-                    Button { player.play(all?.map(\.id) ?? library.around(t.id, songs), from: t.id) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Cover(id: t.id, radius: 10).frame(width: 138)
-                            Text(t.title).font(.keeps(15, .medium)).padding(.top, 5)
-                            Text(t.artist).font(.keeps(13)).foregroundStyle(Color.soft)
-                        }.lineLimit(1).frame(width: 138)
-                    }.buttonStyle(.plain)
-                }
-            }.padding(.horizontal, 20).padding(.top, 4)
-        }
-    }
-}
-
+/// A song from YouTube Music. A tap plays it at once without saving; the button beside it saves it.
 struct ItemRow: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
     let item: Item
     var rank: Int?
-    /// The album this row is part of. Its saved songs play after this one.
-    var album: [Item]?
+    /// The songs shown around this one. They play after it.
+    var among: [Item]?
+    /// In Add, a tap saves.
+    var saves = false
     var body: some View {
-        let a = library.status(of: item), owned = library.owns(item)
-        Button {
-            if let v = item.videoId, owned { let id = "yt_" + v; player.play(album?.filter(library.owns).compactMap { $0.videoId.map { "yt_" + $0 } } ?? library.around(id, library.newest), from: id) } else if let a, a.problem != nil { library.retry(a.id) } else if a == nil { library.add(item) }
-        } label: {
-            HStack(spacing: 13) {
-                if let rank { Text("\(rank)").font(.keeps(17, .bold)).frame(width: 26) }
-                WebCover(url: item.art).frame(width: 54, height: 54)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.keeps(16, .medium))
-                    Text(item.artist + (item.duration.map { ", " + $0.clock } ?? "")).font(.keeps(14)).foregroundStyle(Color.soft)
-                }.lineLimit(1)
-                Spacer(minLength: 0)
-                Group {
-                    if owned { Glyph("tick", 18).accessibilityElement().accessibilityLabel("In your library") }
-                    else if let a { if a.problem != nil { Glyph("refresh", 18).accessibilityElement().accessibilityLabel("Try again") } else { ProgressView().accessibilityLabel("Saving") } }
-                    else { Glyph("add", 18).accessibilityElement().accessibilityLabel("Save") }
-                }.frame(width: 44, height: 44)
-            }.padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 5).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(Color.ink)
+        let a = library.status(of: item), owned = library.owns(item), id = "yt_" + (item.videoId ?? "")
+        HStack(spacing: 0) {
+            Button {
+                if owned || (!saves && item.videoId != nil) { player.play(library.visit(among ?? [item]), from: id) } else { save(a) }
+            } label: {
+                HStack(spacing: 13) {
+                    if let rank { Text("\(rank)").font(.keeps(17, .bold)).frame(width: 26) }
+                    WebCover(url: item.art).frame(width: 54, height: 54)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.keeps(16, player.current == id ? .bold : .medium))
+                        Text(item.artist + (item.duration.map { ", " + $0.clock } ?? "")).font(.keeps(14)).foregroundStyle(Color.soft)
+                    }.lineLimit(1)
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.accessibilityHint(saves && !owned ? "Saves it" : "Plays it")
+            Group {
+                if owned { Glyph("tick", 18).accessibilityElement().accessibilityLabel("\(item.title), in your library") }
+                else if let a, a.problem == nil { ProgressView().accessibilityLabel("Saving") }
+                else { Button { save(a) } label: { Icon(name: a == nil ? "add" : "refresh", size: 18) }.accessibilityLabel("\(a == nil ? "Save" : "Try again") \(item.title)") }
+            }.frame(width: 44, height: 44)
+        }.padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 5).buttonStyle(.plain).foregroundStyle(Color.ink)
     }
+    private func save(_ a: Adding?) { if let a { if a.problem != nil { library.retry(a.id) } } else { library.add(item) } }
 }
 
 struct DiscoverView: View {
@@ -120,6 +43,7 @@ struct DiscoverView: View {
     struct Shelf: Codable, Identifiable { var artist: Artist; var albums: [Album]; var id: String { artist.id } }
     private let account = YouTubeAccount.shared
     @State private var signingIn = false
+    @State private var asking = false
     @State private var trouble: String?
     @State private var page = (try? Data(contentsOf: Files.discover)).flatMap { try? JSONDecoder().decode(Page.self, from: $0) } ?? Page()
     @State private var problem: String?
@@ -132,11 +56,13 @@ struct DiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            content.toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Album.self) { AlbumView(album: $0) }
-                .navigationDestination(for: Artist.self) { ArtistView(artist: $0) }
+            content.toolbar(.hidden, for: .navigationBar).spots()
         }
         .sheet(isPresented: $signingIn) { SignInView() }
+        .sheet(isPresented: $asking) { TastesView() }
+        // A changed taste shows right away.
+        .onChange(of: library.saved.genres) { page.made = .distantPast }
+        .onChange(of: library.saved.artists) { page.made = .distantPast }
     }
 
     private var content: some View {
@@ -179,6 +105,9 @@ struct DiscoverView: View {
     }
 
     @ViewBuilder private var suggestions: some View {
+        if library.saved.genres?.isEmpty != false, library.saved.artists?.isEmpty != false {
+            Button("Choose genres and artists you like") { asking = true }.buttonStyle(Pill()).padding(.horizontal, 20).padding(.top, 14)
+        }
         ForEach(page.shelves ?? []) { s in AlbumShelf(title: "Albums by \(s.artist.name)", albums: s.albums) }
         if let a = page.alike, !a.isEmpty { ArtistShelf(title: "Artists you might like", artists: a) }
         if account.on {
@@ -208,7 +137,7 @@ struct DiscoverView: View {
     /// The same song can be in several parts of this page, and a list may not hold the same name twice, so each row's name has its part in it.
     private struct Row: Identifiable { let id: String, place: Int, item: Item }
     private func rows(_ items: [Item], _ most: Int, _ part: String, ranked: Bool = false) -> some View {
-        ForEach(items.prefix(most).enumerated().map { Row(id: "\(part) \($1.id)", place: $0 + 1, item: $1) }) { ItemRow(item: $0.item, rank: ranked ? $0.place : nil) }
+        ForEach(items.prefix(most).enumerated().map { Row(id: "\(part) \($1.id)", place: $0 + 1, item: $1) }) { ItemRow(item: $0.item, rank: ranked ? $0.place : nil, among: items) }
     }
 
     /// Favorites count most, then what gets played, then what is new. A little chance keeps it fresh.
@@ -273,6 +202,12 @@ struct DiscoverView: View {
                 }.prefix(10)
                 if !items.isEmpty { sections.append(DiscoverSection(title: "Because you like \(t.title)", seed: id, items: Array(items))) }
             }
+            for g in (library.saved.genres ?? []).shuffled().prefix(4) {
+                guard let s = try? await yt.genre(g) else { continue }
+                let new = s.filter { i in i.videoId.map { !used.contains($0) && !names.contains(Self.plain(i.title)) } ?? false }.shuffled().prefix(10)
+                new.forEach { used.insert($0.videoId!) }
+                if !new.isEmpty { sections.append(DiscoverSection(title: g, seed: "genre " + g, items: Array(new))) }
+            }
             page.sections = sections
             await artists()
             if let c = try? await charts, !c.isEmpty { page.charts = c }
@@ -289,7 +224,6 @@ struct LibraryView: View {
     @Environment(Player.self) private var player
     @Environment(Picker.self) private var picker
     @State private var find = ""
-    @State private var onlyHere = false
 
     var body: some View {
         NavigationStack {
@@ -300,34 +234,43 @@ struct LibraryView: View {
                         Spacer()
                         Button { picker.create(with: nil) } label: { Icon(name: "folder-plus") }.accessibilityLabel("New playlist")
                     }.padding(.leading, 20).padding(.trailing, 10).padding(.top, 14)
-                    if find.isEmpty { FavoritesCard().padding(.top, -6).padding(.bottom, 8) }
-                    SearchField(prompt: "Search your songs", text: $find)
-                    if find.isEmpty { lists }
-                    HStack {
-                        Text("Songs").font(.keeps(21, .bold))
-                        Spacer()
-                        Button { onlyHere.toggle() } label: { HStack(spacing: 6) { if onlyHere { Glyph("tick", 14) }; Text("Downloaded") }.font(.keeps(14, .medium)).padding(.horizontal, 14).frame(height: 34).foregroundStyle(onlyHere ? Color.ground : Color.ink).background(onlyHere ? Color.ink : Color.raised, in: Capsule()).frame(height: 44) }.buttonStyle(.plain).accessibilityAddTraits(onlyHere ? .isSelected : [])
-                    }.padding(.horizontal, 20).padding(.top, 22)
-                    Text(library.tracks.count == library.here.count ? library.tracks.count.songs : "\(library.tracks.count.songs), \(library.here.count) downloaded")
-                        .font(.keeps(14)).foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.bottom, 8)
-                    let all = shown
-                    if all.isEmpty { Text(find.isEmpty ? "No songs here yet." : "Nothing matches. Try part of the title or artist.").foregroundStyle(Color.soft).padding(20) }
-                    LazyVStack(spacing: 0) { ForEach(all) { t in SongRow(track: t) { player.play(library.around(t.id, all), from: t.id) } } }
+                    SearchField(prompt: "Search your library", text: $find)
+                    if find.isEmpty { lists } else { results }
                 }.padding(.bottom, 20)
             }
             .scrollDismissesKeyboard(.immediately)
             .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { PlaylistView(id: $0) }
+            .toolbar(.hidden, for: .navigationBar).spots()
         }
     }
 
-    private var shown: [Track] {
-        library.newest.filter { (!onlyHere || library.isHere($0.id)) && (find.isEmpty || ($0.title + " " + $0.artist).localizedStandardContains(find)) }
+    /// Lists first, because there are few of them, then songs.
+    @ViewBuilder private var results: some View {
+        let lists = library.playlists.filter { $0.name.localizedStandardContains(find) }
+        let songs = library.newest.filter { ($0.title + " " + $0.artist).localizedStandardContains(find) }
+        if lists.isEmpty, songs.isEmpty { Text("Nothing matches. To look on YouTube Music, open Discover.").foregroundStyle(Color.soft).padding(20) }
+        if !lists.isEmpty { Heading("Albums and playlists"); grid(lists) }
+        if !songs.isEmpty { Heading("Songs"); LazyVStack(spacing: 0) { ForEach(songs) { t in SongRow(track: t) { player.play(library.around(t.id, songs), from: t.id) } } } }
+    }
+
+    private func door(_ name: String, _ icon: String, _ words: String, _ to: Spot) -> some View {
+        NavigationLink(value: to) {
+            HStack(spacing: 14) {
+                Glyph(icon, 20).frame(width: 46, height: 46).background(Color.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) { Text(name).font(.keeps(18, .medium)); Text(words).font(.keeps(14)).foregroundStyle(Color.soft) }
+                Spacer(minLength: 0)
+                Glyph("right", 13).foregroundStyle(Color.soft)
+            }.padding(.horizontal, 20).padding(.vertical, 6).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder private var lists: some View {
         let albums = library.playlists.filter(\.isAlbum), own = library.playlists.filter { !$0.isAlbum }, videos = library.newest.filter { Videos.shared.here.contains($0.id) }
+        VStack(spacing: 0) {
+            door("Songs", "volume-2", library.countWords, .songs)
+            door("Artists", "user-circle", "From A to Z", .artists)
+        }.padding(.top, 14)
+        if !albums.isEmpty { Heading("Albums"); grid(albums) }
         if !videos.isEmpty {
             Heading("Videos")
             ScrollView(.horizontal, showsIndicators: false) {
@@ -344,8 +287,7 @@ struct LibraryView: View {
                 }.padding(.horizontal, 20).padding(.top, 4)
             }
         }
-        if !albums.isEmpty { Heading("Albums"); grid(albums) }
-        if !own.isEmpty { if !albums.isEmpty || !videos.isEmpty { Heading("Playlists") }; grid(own) }
+        if !own.isEmpty { Heading("Playlists"); grid(own) }
     }
 
     private func grid(_ all: [Playlist]) -> some View {
@@ -356,7 +298,7 @@ struct LibraryView: View {
                     if i + 1 < all.count { tile(all[i + 1]) } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
                 }
             }
-        }.buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 18)
+        }.buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 8)
     }
 
     private func tile(_ p: Playlist) -> some View {

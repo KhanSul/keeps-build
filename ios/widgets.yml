@@ -1,0 +1,29 @@
+# The app with widgets: `xcodegen generate --spec widgets.yml`. The normal build stays without any
+# extension, because it is not certain that a free Apple ID can install one.
+include: [project.yml]
+targets:
+  Keeps:
+    dependencies: [{ target: KeepsWidgets }]
+    entitlements:
+      path: Widgets/App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.keeps.personal]
+  KeepsWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keeps.personal.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGETS
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Keeps
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    entitlements:
+      path: Widgets/Widgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.keeps.personal]
