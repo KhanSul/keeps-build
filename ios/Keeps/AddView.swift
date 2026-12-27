@@ -12,7 +12,7 @@ struct AddView: View {
     @AppStorage("pasteTipDone") private var tipDone = false
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text("Add songs").font(.keeps(28, .bold)).accessibilityAddTraits(.isHeader)

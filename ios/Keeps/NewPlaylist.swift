@@ -12,7 +12,7 @@ struct NewPlaylistView: View {
     var body: some View {
         let artist = song.flatMap { library.track($0)?.artist }
         let groups = library.suggestedArtists.filter { g in artist.map { Artists.matches($0, g.id) } ?? true }
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Button("Cancel") { dismiss() }.font(.keeps(17)).frame(minHeight: 44)

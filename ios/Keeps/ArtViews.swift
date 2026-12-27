@@ -89,7 +89,7 @@ struct ArtEditor: View {
                 PhotosPicker(selection: $pick, matching: .images) { HStack(spacing: 8) { Glyph("image", 17); Text("Your photo") } }.buttonStyle(Pill())
             }.padding(.bottom, 14)
             if let note { Text(note).font(.keeps(14)).foregroundStyle(Color.soft).padding(.bottom, 8) }
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if art.photo == nil { drawing }
                     label("Icon")

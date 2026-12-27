@@ -53,7 +53,7 @@ struct ProfileView: View {
             }
             .font(.keeps(17)).foregroundStyle(Color.ink)
             .task { backup = library.backup() }
-            .navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
+            .scrollIndicators(.hidden).navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(.keeps(17, .medium)) } }
             .confirmationDialog("Remove all downloads? Your library, favorites and playlists stay.", isPresented: $clearing, titleVisibility: .visible) {
                 Button("Remove all downloads", role: .destructive) { library.offload(library.tracks.map(\.id)) }
@@ -110,7 +110,7 @@ struct ConnectedApps: View {
             Section {} footer: { Text("These are only for show. Connecting them does nothing.").font(.keeps(13)) }
         }
         .font(.keeps(17)).foregroundStyle(Color.ink)
-        .navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)
+        .scrollIndicators(.hidden).navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $signingIn) { SignInView() }
     }
 

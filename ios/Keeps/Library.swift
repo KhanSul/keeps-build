@@ -68,6 +68,11 @@ final class Library {
     func isLiked(_ id: String) -> Bool { saved.likes.contains(id) }
     func isHere(_ id: String) -> Bool { here.contains(id) }
     func songs(_ ids: [String]) -> [Track] { ids.compactMap { byID[$0] } }
+    /// What plays around a song picked outside a playlist: its album, else a playlist it is in, else the songs it was shown with.
+    func around(_ id: String, _ shown: [Track]) -> [String] {
+        let its = saved.playlists.filter { $0.songs.contains(id) }
+        return ((its.first(where: \.isAlbum) ?? its.first).map { songs($0.songs) } ?? shown).map(\.id)
+    }
     func playlist(_ id: UUID) -> Playlist? { saved.playlists.first { $0.id == id } }
     var newest: [Track] { saved.tracks.sorted { $0.added > $1.added } }
     var mostPlayed: [Track] {

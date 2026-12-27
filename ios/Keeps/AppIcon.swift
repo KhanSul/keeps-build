@@ -18,7 +18,7 @@ struct AppIconView: View {
     private var name: String? { shape.map { "Icon-\($0.rawValue)-\(tint)" } }
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 ArtCover(art: Self.art(shape, tint), radius: 40, side: 180).frame(width: 180).padding(.top, 20)
                 HStack(spacing: 10) {

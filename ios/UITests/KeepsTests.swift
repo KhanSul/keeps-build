@@ -172,9 +172,25 @@ final class KeepsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Download album"].waitForExistence(timeout: 10)); sleep(1); shot("52-album")
         app.buttons["Download album"].tap()
         XCTAssertTrue(any("In your library, under Albums").waitForExistence(timeout: 30)); sleep(2)
+        // A song of an album is followed by that album, picked in Discover or in the library.
+        func follows(_ shotName: String) {
+            XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1); app.buttons["mini"].firstMatch.tap(); sleep(2)
+            let page = app.scrollViews["player"]
+            XCTAssertTrue(page.staticTexts["Tin Roof"].exists); XCTAssertTrue(page.staticTexts["Paper Lanterns"].exists); XCTAssertFalse(page.staticTexts["Harbour Lights"].exists); shot(shotName)
+        }
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saturn Is Leaving'")).firstMatch.tap(); follows("62-album-up-next")
+
+        // Down to Up next, back up, and at once a pull closes the player. No waiting in between.
+        let page = app.scrollViews["player"]
+        page.swipeUp(velocity: .fast); page.swipeDown(velocity: .fast)
+        if app.buttons["Close player"].exists { page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)).press(forDuration: 0.02, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)), withVelocity: .fast, thenHoldForDuration: 0) }
+        XCTAssertTrue(app.buttons["Close player"].waitForNonExistence(timeout: 2), "pulled away")
+
         tab("Library"); shot("53-library-albums")
         XCTAssertTrue(app.staticTexts["Albums"].isHittable)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Market' AND label CONTAINS '3 songs'")).firstMatch.exists)
+        tab("Home"); app.swipeDown(); app.scrollViews.staticTexts["Saturn Is Leaving"].firstMatch.tap(); sleep(1); follows("63-home-up-next")
+        app.buttons["Close player"].tap(); sleep(1); tab("Library")
 
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2); shot("54-history")
         app.buttons["Delete Night Market"].firstMatch.tap(); sleep(1); shot("55-delete-all")

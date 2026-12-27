@@ -58,7 +58,7 @@ struct AlbumView: View {
     @State private var problem: String?
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 Back()
                 WebCover(url: album.art, radius: 22).frame(width: 236).frame(maxWidth: .infinity)
@@ -66,7 +66,7 @@ struct AlbumView: View {
                 Text(([album.artist, album.year ?? ""].filter { !$0.isEmpty } + (songs.isEmpty ? [] : [songs.count.songs])).joined(separator: ", ")).font(.keeps(15)).foregroundStyle(Color.soft).padding(.horizontal, 20)
                 download.padding(.horizontal, 20).padding(.vertical, 16)
                 if let problem { Text(problem).foregroundStyle(Color.soft).padding(20) } else if songs.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(30) }
-                LazyVStack(spacing: 0) { ForEach(songs) { ItemRow(item: $0) } }
+                LazyVStack(spacing: 0) { ForEach(songs) { ItemRow(item: $0, album: songs) } }
             }.padding(.bottom, 20)
         }
         .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).toolbar(.hidden, for: .navigationBar)
@@ -92,7 +92,7 @@ struct ArtistView: View {
     @State private var problem: String?
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 Back()
                 WebCover(url: artist.art, radius: 80).frame(width: 160).frame(maxWidth: .infinity)

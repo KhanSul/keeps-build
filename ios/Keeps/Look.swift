@@ -152,7 +152,7 @@ struct SwipeLeft: UIGestureRecognizerRepresentable {
     let moved: (CGFloat) -> Void
     let ended: (CGFloat) -> Void
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Rules { Rules() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Rules { Rules { v in v.x < 0 && abs(v.x) > abs(v.y) * 1.5 } }
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let g = UIPanGestureRecognizer(); g.delegate = context.coordinator; g.maximumNumberOfTouches = 1; return g
     }
@@ -168,12 +168,39 @@ struct SwipeLeft: UIGestureRecognizerRepresentable {
     }
 
     final class Rules: NSObject, UIGestureRecognizerDelegate {
+        var begins: (CGPoint) -> Bool
+        init(_ begins: @escaping (CGPoint) -> Bool) { self.begins = begins }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let v = (g as? UIPanGestureRecognizer)?.velocity(in: g.view) else { return false }
-            return v.x < 0 && abs(v.x) > abs(v.y) * 1.5
+            return begins(v)
         }
-        /// The page waits until this is known not to be a swipe, which is at once for a finger moving up or down.
+        /// The page waits until this is known not to be a swipe, which is at once for a finger moving another way.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+    }
+}
+
+/// A finger pulling a scrolled page down from its top. Works at once, also while the page is still coming to rest.
+struct PullDown: UIGestureRecognizerRepresentable {
+    let on: Bool
+    let moved: (CGFloat) -> Void
+    /// Gets the distance the finger was heading for, so a short flick counts too.
+    let ended: (CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> SwipeLeft.Rules { SwipeLeft.Rules { v in v.y > abs(v.x) } }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer(); g.delegate = context.coordinator; g.maximumNumberOfTouches = 1; return g
+    }
+    func updateUIGestureRecognizer(_ g: UIPanGestureRecognizer, context: Context) {
+        let on = on; context.coordinator.begins = { v in on && v.y > abs(v.x) }
+    }
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        let y = max(0, g.translation(in: nil).y)   // in the window, because the page itself moves
+        switch g.state {
+        case .changed: moved(y)
+        case .ended: ended(y + g.velocity(in: nil).y * 0.15)
+        case .cancelled, .failed: ended(0)
+        default: break
+        }
     }
 }
 

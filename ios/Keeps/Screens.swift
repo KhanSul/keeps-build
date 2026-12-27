@@ -32,7 +32,7 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Home").font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader)
@@ -48,7 +48,7 @@ struct HomeView: View {
                         if most.count > 2 { Heading("Most played"); shelf(most) }
                         Heading("Recently added")
                         let new = Array(library.newest.prefix(20))
-                        ForEach(new) { t in SongRow(track: t) { player.play(new.map(\.id), from: t.id) } }
+                        ForEach(new) { t in SongRow(track: t) { player.play(library.around(t.id, new), from: t.id) } }
                     }
                 }.padding(.bottom, 20)
             }
@@ -68,7 +68,7 @@ struct HomeView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(songs) { t in
-                    Button { player.play((all ?? songs).map(\.id), from: t.id) } label: {
+                    Button { player.play(all?.map(\.id) ?? library.around(t.id, songs), from: t.id) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Cover(id: t.id, radius: 10).frame(width: 138)
                             Text(t.title).font(.keeps(15, .medium)).padding(.top, 5)
@@ -86,10 +86,12 @@ struct ItemRow: View {
     @Environment(Player.self) private var player
     let item: Item
     var rank: Int?
+    /// The album this row is part of. Its saved songs play after this one.
+    var album: [Item]?
     var body: some View {
         let a = library.status(of: item), owned = library.owns(item)
         Button {
-            if let v = item.videoId, owned { player.play(library.newest.map(\.id), from: "yt_" + v) } else if let a, a.problem != nil { library.retry(a.id) } else if a == nil { library.add(item) }
+            if let v = item.videoId, owned { let id = "yt_" + v; player.play(album?.filter(library.owns).compactMap { $0.videoId.map { "yt_" + $0 } } ?? library.around(id, library.newest), from: id) } else if let a, a.problem != nil { library.retry(a.id) } else if a == nil { library.add(item) }
         } label: {
             HStack(spacing: 13) {
                 if let rank { Text("\(rank)").font(.keeps(17, .bold)).frame(width: 26) }
@@ -136,7 +138,7 @@ struct DiscoverView: View {
     }
 
     private var content: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text("Discover").font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader)
@@ -289,7 +291,7 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Library").font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader)
@@ -308,7 +310,7 @@ struct LibraryView: View {
                         .font(.keeps(14)).foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.bottom, 8)
                     let all = shown
                     if all.isEmpty { Text(find.isEmpty ? "No songs here yet." : "Nothing matches. Try part of the title or artist.").foregroundStyle(Color.soft).padding(20) }
-                    LazyVStack(spacing: 0) { ForEach(all) { t in SongRow(track: t) { player.play(all.map(\.id), from: t.id) } } }
+                    LazyVStack(spacing: 0) { ForEach(all) { t in SongRow(track: t) { player.play(library.around(t.id, all), from: t.id) } } }
                 }.padding(.bottom, 20)
             }
             .scrollDismissesKeyboard(.immediately)

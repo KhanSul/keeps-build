@@ -7,10 +7,11 @@ struct PlayerView: View {
     @Binding var open: Bool
     @State private var pull: CGFloat = 0
     @State private var scrub: Double?
+    @State private var top = true
 
     var body: some View {
         let t = player.current.flatMap { library.track($0) }
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     HStack {
@@ -21,10 +22,6 @@ struct PlayerView: View {
                     }.padding(.horizontal, 10)
                     Cover(id: t?.id, radius: 18).padding(.horizontal, 28).padding(.top, 6)
                 }
-                .contentShape(Rectangle())
-                .gesture(DragGesture().onChanged { pull = max(0, $0.translation.height) }.onEnded { v in
-                    if v.translation.height > 110 { open = false } else { withAnimation(.snappy) { pull = 0 } }
-                })
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(t?.title ?? "Nothing playing").font(.keeps(26, .bold)).lineLimit(2)
@@ -65,7 +62,7 @@ struct PlayerView: View {
                         let rest = library.newest.filter { $0.id != t?.id }
                         if !rest.isEmpty {
                             Heading("More from your library")
-                            ForEach(rest) { s in SongRow(track: s, swipes: false) { player.play(library.newest.map(\.id), from: s.id) } }
+                            ForEach(rest) { s in SongRow(track: s, swipes: false) { player.play(library.around(s.id, library.newest), from: s.id) } }
                         }
                     }
                 }.padding(.bottom, 24)
@@ -73,7 +70,9 @@ struct PlayerView: View {
         }
         .foregroundStyle(Color.ink).background { Backdrop() }
         .overlay(alignment: .top) { Color.clear.frame(height: 0).background(alignment: .bottom) { Backdrop(top: true).opacity(0.94) } }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 60 } action: { _, now in top = now }
         .offset(y: pull)
+        .gesture(PullDown(on: top, moved: { pull = $0 }, ended: { if $0 > 110 { open = false } else { withAnimation(.snappy) { pull = 0 } } }))
         .accessibilityIdentifier("player")
     }
 
