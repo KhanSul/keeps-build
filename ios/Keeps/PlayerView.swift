@@ -129,8 +129,9 @@ struct Scrubber: View {
     var body: some View {
         let now = scrub ?? player.time
         VStack(spacing: 2) {
-            Slider(value: Binding(get: { now }, set: { scrub = $0; moved() }), in: 0...max(1, player.duration)) { editing in
-                if !editing, let s = scrub { player.seek(s); scrub = nil }
+            // The slider can write once more after the finger is up. That must not hold the time in place.
+            Slider(value: Binding(get: { now }, set: { if scrub != nil { scrub = $0; moved() } }), in: 0...max(1, player.duration)) { editing in
+                if editing { scrub = player.time } else if let s = scrub { player.seek(s); scrub = nil }
             }.tint(tint).accessibilityLabel("Position").accessibilityValue(now.clock)
             HStack { Text(now.clock); Spacer(); Text("-" + max(0, player.duration - now).clock) }.font(.keeps(13)).foregroundStyle(tint.opacity(0.65))
         }

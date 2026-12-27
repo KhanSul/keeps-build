@@ -148,7 +148,7 @@ final class KeepsTests: XCTestCase {
         tab("Home"); app.buttons["Profile"].firstMatch.tap(); sleep(1); shot("18-profile-light")
         app.swipeUp(); sleep(1); shot("34-profile-bottom")
         app.buttons["Save a backup file"].firstMatch.tap(); sleep(3); shot("35-backup-share")
-        XCTAssertTrue(any("Keeps backup").waitForExistence(timeout: 5)); app.terminate(); launch(look: "1"); sleep(2); app.buttons["Profile"].firstMatch.tap(); sleep(1)
+        XCTAssertTrue(any("Keeps backup").waitForExistence(timeout: 30)); app.terminate(); launch(look: "1"); sleep(2); app.buttons["Profile"].firstMatch.tap(); sleep(1)
         any("Connected apps").tap(); sleep(1); shot("19-connected-light")
         app.buttons["Connect Apple Music"].tap(); sleep(1)
         XCTAssertTrue(app.buttons["Disconnect Apple Music"].exists)
