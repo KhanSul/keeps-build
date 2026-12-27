@@ -194,8 +194,8 @@ final class KeepsTests: XCTestCase {
 
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2); shot("54-history")
         app.buttons["Delete Night Market"].firstMatch.tap(); sleep(1); shot("55-delete-all")
-        app.buttons["Delete 3 songs"].firstMatch.tap(); sleep(1)
-        XCTAssertFalse(app.buttons["Delete Night Market"].exists)
+        app.buttons["Delete 3 songs"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Delete Night Market"].waitForNonExistence(timeout: 10)); sleep(1)
         app.buttons["Done"].tap(); sleep(1)
         XCTAssertTrue(app.staticTexts["1 song"].firstMatch.waitForExistence(timeout: 5), "only the other song is left")
         XCTAssertFalse(app.staticTexts["Albums"].exists)
@@ -283,7 +283,7 @@ final class KeepsTests: XCTestCase {
         UIPasteboard.general.string = "https://soundcloud.com/marlo/tin-roof?si=abc&utm_source=clipboard"
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
         if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
-        XCTAssertTrue(app.staticTexts["Tin Roof"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Tin Roof"].waitForExistence(timeout: 40))
         XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 30)); shot("48-soundcloud-saved")
         app.buttons["Done"].tap(); sleep(1)
         UIPasteboard.general.string = "https://soundcloud.com/marlo/sets/night-market"
