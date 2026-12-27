@@ -51,7 +51,10 @@ struct HomeView: View {
     }
 
     private var empty: some View {
-        Text("Copy a link to a song or playlist from YouTube or Spotify, then tap Add. It is saved on this iPhone with its name and cover.")
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Copy a link to a song or playlist from YouTube or Spotify, then tap Add. It is saved on this iPhone with its name and cover.")
+            Text("Coming from Spotify? Tap the round picture at the top right, then Move from Spotify.")
+        }
             .font(.keeps(18)).foregroundStyle(Color.soft).padding(20)
     }
 

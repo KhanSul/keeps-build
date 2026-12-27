@@ -56,7 +56,7 @@ enum Mixer {
     }
 }
 
-/// The genres to choose from, and the playlist YouTube Music itself keeps for each. All of them opened on 2026-12-28.
+/// The genres to choose from, and the playlist YouTube Music itself keeps for each. Found on 2026-12-28; a list that fails is replaced by a search.
 enum Taste {
     static let lists = [
         ("Brazilian phonk", "n9KufLagQKUCDBLHzH0OQyKEIjYK1RuEM"),

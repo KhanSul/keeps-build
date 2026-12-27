@@ -109,17 +109,22 @@ struct EraseButton: View {
 struct AddingRow: View {
     @Environment(Library.self) private var library
     let adding: Adding
+    @State private var all = false
     var body: some View {
         let done = library.finished(adding), list = adding.playlist.flatMap { library.playlist($0) }, brought = library.brought(adding)
         let total = brought?.count ?? 0, left = library.left(adding)
         let progress: Double? = adding.next.map { Double(library.finding[adding.id]?.done ?? $0) / Double(max(1, adding.of ?? 1)) } ?? (brought == nil && adding.trackId == nil ? library.finding[adding.id].map { Double($0.done) / Double(max(1, $0.of)) } : brought == nil ? adding.trackId.flatMap { library.arriving[$0] } : Double(total - left) / Double(max(1, total)))
         let single = adding.single
-        let words = adding.problem ?? (single ? songWords(done, progress) : listWords(brought, total, left))
+        let words = adding.problem ?? (single ? songWords(done, progress) : listWords(brought, total, left)), lost = adding.missing ?? []
         HStack(spacing: 13) {
             Group { if let art = list?.art ?? (adding.list == Library.liked ? .favorites : nil) { ArtCover(art: art, radius: 8, side: 60) } else if let t = adding.trackId { Cover(id: t, radius: 8) } else { WebCover(url: adding.videoId.map { "https://i.ytimg.com/vi/\($0)/mqdefault.jpg" }) } }.frame(width: 60, height: 60)
             VStack(alignment: .leading, spacing: 4) {
                 Text(adding.title ?? (single ? "Copied link" : "Copied playlist")).font(.keeps(16, .medium)).lineLimit(2)
                 Text(words).font(.keeps(14)).foregroundStyle(Color.soft)
+                if !lost.isEmpty, done {
+                    Text("Not on YouTube: " + lost.prefix(all ? lost.count : 3).joined(separator: "; ")).font(.keeps(14)).foregroundStyle(Color.soft)
+                    if lost.count > 3 { Button(all ? "Show less" : "Show all \(lost.count)") { all.toggle() }.font(.keeps(14, .medium)).frame(minHeight: 32) }
+                }
                 if !done, adding.problem == nil { ProgressView(value: min(1, max(0, progress ?? 0))).tint(Color.ink) }
             }
             Spacer(minLength: 0)
@@ -127,7 +132,9 @@ struct AddingRow: View {
             if done, let t = adding.trackId { HeartButton(song: t).frame(width: 46, height: 46) }
             else if adding.problem != nil { Button { library.retry(adding.id) } label: { Icon(name: "refresh", size: 18) }.accessibilityLabel("Try again") }
             if !done { Button { library.cancel(adding.id) } label: { Icon(name: "x", size: 17) }.accessibilityLabel("Cancel") }
-        }.padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 8).accessibilityElement(children: .contain).accessibilityIdentifier("adding")
+        }
+        .buttonStyle(.borderless)   // in a Form, a tap anywhere on the row would press all of them
+        .padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 8).accessibilityElement(children: .contain).accessibilityIdentifier("adding")
     }
 
     private func songWords(_ done: Bool, _ progress: Double?) -> String {
@@ -138,15 +145,19 @@ struct AddingRow: View {
     }
 
     private func listWords(_ songs: [String]?, _ total: Int, _ left: Int) -> String {
+        if let n = adding.next, let of = adding.of, library.finding[adding.id] == nil { return n == 0 ? "\(of.songs), waiting its turn" : "\(n) of \(of) found, waiting" }
         if let n = adding.next, let of = adding.of { return "Finding the songs on YouTube, \(library.finding[adding.id]?.done ?? n) of \(of). Leave the app open" }
         guard let songs else { return library.finding[adding.id].map { "Finding the songs on YouTube, \($0.done) of \($0.of)" } ?? "Reading the playlist" }
         if left > 0 { return "\(total - left) of \(total.songs) saved" }
+        // Liked songs may have been in the library already, so they are counted from the file.
+        let count = (adding.list == Library.liked ? adding.of.map { $0 - (adding.missing?.count ?? 0) } ?? total : total).songs
+        if adding.later == true { return "Saved, \(count). Each one downloads when you play it" }
         let lost = songs.filter { !library.isHere($0) }.count
         if adding.cut == true {
             let more = "A link shows only the first \(Spotify.most) songs. To bring them all, see Profile, Move from Spotify."
-            return "Saved, \(total.songs). " + (adding.missing.map { "Not on YouTube: " + $0.joined(separator: "; ") + ". " } ?? "") + more
+            return "Saved, \(count). " + more
         }
-        if let m = adding.missing { return "Saved, \(total.songs). Not on YouTube: " + m.joined(separator: "; ") }
-        return lost > 0 ? "Saved, but \(lost.songs) could not be downloaded" : "Saved, \(total.songs)"
+        if lost > 0 { return library.limitGB > 0 ? "Saved, \(count). \(lost) not downloaded because of your space limit" : "Saved, but \(lost.songs) could not be downloaded" }
+        return "Saved, \(count)"
     }
 }

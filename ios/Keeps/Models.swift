@@ -89,6 +89,8 @@ struct Adding: Codable, Identifiable, Hashable {
     /// For a list moved from a Spotify file: the song to go on with, of how many. The songs wait in a file with this id.
     var next: Int?
     var of: Int?
+    /// Set for what is moved from a file. True when only the names come now and the songs are downloaded when played.
+    var later: Bool?
     /// One song, even when it came as a link from somewhere other than YouTube.
     var single: Bool { list.map { $0.hasPrefix("spotify:track/") || $0.hasPrefix("soundcloud:") } ?? true }
 }

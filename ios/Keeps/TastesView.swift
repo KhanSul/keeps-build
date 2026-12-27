@@ -45,10 +45,10 @@ struct TastesView: View {
             .scrollDismissesKeyboard(.immediately)
             .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(first ? "Skip" : "Cancel") { if first { library.taste(genres: [], artists: []); Task { await Weekly.shared.refresh() } }; dismiss() }.font(.keeps(17)) }
+                ToolbarItem(placement: .cancellationAction) { Button(first ? "Skip" : "Cancel") { if first { library.taste(genres: [], artists: []); Weekly.shared.refresh() }; dismiss() }.font(.keeps(17)) }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") {
                     let changed = genres != library.saved.genres ?? [] || artists != library.saved.artists ?? []
-                    library.taste(genres: genres, artists: artists); dismiss(); Task { await Weekly.shared.refresh(again: changed) }
+                    library.taste(genres: genres, artists: artists); dismiss(); Weekly.shared.refresh(again: changed)
                 }.font(.keeps(17, .bold)) }
             }
         }.interactiveDismissDisabled(first)

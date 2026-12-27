@@ -257,10 +257,10 @@ struct LibraryView: View {
     private func door(_ name: String, _ icon: String, _ words: String, _ to: Spot) -> some View {
         NavigationLink(value: to) {
             HStack(spacing: 14) {
-                Glyph(icon, 20).frame(width: 46, height: 46).background(Color.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Glyph(icon, 20).frame(width: 46, height: 46).background(Color.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) { Text(name).font(.keeps(18, .medium)); Text(words).font(.keeps(14)).foregroundStyle(Color.soft) }
                 Spacer(minLength: 0)
-                Glyph("right", 13).foregroundStyle(Color.soft)
+                Glyph("right", 13).foregroundStyle(Color.soft).accessibilityHidden(true)
             }.padding(.horizontal, 20).padding(.vertical, 6).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }

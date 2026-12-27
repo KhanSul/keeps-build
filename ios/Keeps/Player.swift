@@ -43,6 +43,8 @@ final class Player: NSObject {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var counted = false
     @ObservationIgnored private var request = 0
+    /// Counts the lists begun by hand, so a late answer does not replace a newer choice.
+    @ObservationIgnored private var choice = 0
     /// The song being heard, for how long, and how much of that is written down.
     @ObservationIgnored private var hearing: Track?
     @ObservationIgnored private var heard = 0.0
@@ -58,8 +60,8 @@ final class Player: NSObject {
         original = d.stringArray(forKey: "original") ?? queue
         shuffled = d.bool(forKey: "shuffled"); repeating = Repeat(rawValue: d.integer(forKey: "repeating")) ?? .off
         index = d.integer(forKey: "queueIndex")
-        time = d.double(forKey: "queueTime")
-        if !queue.indices.contains(index) { queue = []; index = 0; time = 0 }
+        time = d.double(forKey: "queueTime"); grown = d.object(forKey: "grown") as? Int
+        if !queue.indices.contains(index) { queue = []; index = 0; time = 0; grown = nil }
         commands()
         let n = NotificationCenter.default
         n.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -96,7 +98,7 @@ final class Player: NSObject {
     func play(_ ids: [String], from id: String? = nil, shuffle: Bool? = nil) {
         guard !ids.isEmpty else { return }
         if let shuffle { shuffled = shuffle }
-        original = ids; grown = nil
+        original = ids; grown = nil; lined = ("", 0); choice += 1
         let first = id ?? (shuffled ? ids.randomElement()! : ids[0])
         if shuffled { queue = [first] + ids.filter { $0 != first }.shuffled(); index = 0 }
         else { queue = ids; index = ids.firstIndex(of: first) ?? 0 }
@@ -115,16 +117,17 @@ final class Player: NSObject {
     /// Plays a song's video in the big player.
     func watch(_ t: Track, among ids: [String]) {
         watching = true; open = true
-        play(ids, from: t.id)
+        play(ids.contains(t.id) ? ids : [t.id], from: t.id)   // a visitor is not among the songs of the library
         if !Videos.shared.here.contains(t.id) { Videos.shared.save(t) }
     }
 
     func playNext(_ id: String) {
         if queue.isEmpty { play([id]); return }
         if lined.after != current { lined = (current ?? "", 0) }
-        queue.insert(id, at: min(queue.count, index + 1 + lined.count)); lined.count += 1
-        original.insert(id, at: (current.flatMap { original.firstIndex(of: $0) } ?? original.count - 1) + 1)
-        if let g = grown { grown = g + 1 }
+        let place = min(queue.count, index + 1 + lined.count)
+        queue.insert(id, at: place)
+        original.insert(id, at: min(original.count, (current.flatMap { original.firstIndex(of: $0) } ?? original.count - 1) + 1 + lined.count)); lined.count += 1
+        if let g = grown { grown = max(g, place) + 1 }   // chosen by hand, so not one of the similar songs
         Library.shared.say("Plays next"); store()
     }
 
@@ -141,15 +144,18 @@ final class Player: NSObject {
         if place < index { index -= 1 }
         if let g = grown, place < g { grown = g - 1 }
         if let i = original.lastIndex(of: id) { original.remove(at: i) }
-        store()
+        lined = ("", 0); store(); Task { await grow() }
     }
 
     /// Songs that go well with this one, without saving them.
     func radio(_ t: Track) async {
         guard let v = t.videoId else { return }
         Library.shared.say("Finding songs like \(t.title)")
+        let mine = choice
         do {
-            let ids = Library.shared.visit([t.item] + (try await YouTubeClient.shared.radio(v)))
+            let found = try await YouTubeClient.shared.radio(v)
+            guard mine == choice else { return }
+            let ids = Library.shared.visit([t.item] + found)
             guard ids.count > 1 else { throw Trouble(text: "YouTube Music has no songs like this one.") }
             play(ids, from: t.id, shuffle: false)
         } catch { Library.shared.say(error.localizedDescription) }
@@ -166,18 +172,18 @@ final class Player: NSObject {
         _ = await Library.shared.ensureHere(first)
     }
     private func shrink() {
-        guard let g = grown, g > index, g <= queue.count else { return }
-        let gone = Set(queue[g...]); queue.removeSubrange(g...); original.removeAll { gone.contains($0) && !queue.contains($0) }; grown = nil; store()
+        guard let g = grown else { return }
+        let from = min(max(g, index + 1), queue.count), gone = Set(queue[from...]); queue.removeSubrange(from...); original.removeAll { gone.contains($0) && !queue.contains($0) }; grown = nil; store()
     }
 
     func jump(to position: Int) { guard queue.indices.contains(position) else { return }; index = position; Task { await load(autoplay: true) } }
 
     func toggleShuffle() {
-        shuffled.toggle(); shrink(); grown = nil
+        shuffled.toggle(); shrink(); lined = ("", 0)
         guard let c = current else { return }
         if shuffled { queue = [c] + original.filter { $0 != c }.shuffled(); index = 0 }
         else { queue = original; index = original.firstIndex(of: c) ?? 0 }
-        store()
+        store(); Task { await grow() }
     }
 
     func forget(_ id: String) {
@@ -188,7 +194,7 @@ final class Player: NSObject {
         if let g = grown { grown = queue.prefix(g).filter { $0 != id }.count }
         queue.removeAll { $0 == id }; original.removeAll { $0 == id }
         index = place < queue.count ? place : 0
-        store()
+        store(); info()
         if go, place < queue.count { Task { await load(autoplay: true) } }
     }
 
@@ -198,6 +204,7 @@ final class Player: NSObject {
     func turnRepeat() { repeating = Repeat(rawValue: (repeating.rawValue + 1) % 3)!; if repeating == .off { Task { await grow() } } else { shrink() }; store() }
 
     func play() {
+        if let s = sleepAt, s <= .now { sleepAt = nil }   // ran out while nothing played
         guard film != nil || audio != nil else { Task { await load(autoplay: true, at: time) }; return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -233,7 +240,13 @@ final class Player: NSObject {
         guard !queue.isEmpty else { return }
         if index + 1 < queue.count { index += 1 }
         else if repeating == .all || byHand { index = 0; if queue.count == 1 && !byHand { seek(0) } }
-        else { pause(); seek(0); return }
+        else {
+            pause(); seek(0)
+            // Similar songs could not be found before, for lack of a connection for example. One more try.
+            let mine = request
+            Task { await grow(); if mine == request, !playing, index + 1 < queue.count { index += 1; await load(autoplay: true) } }
+            return
+        }
         Task { await load(autoplay: true) }
     }
 
@@ -247,7 +260,7 @@ final class Player: NSObject {
     private func load(autoplay: Bool, at start: Double = 0) async {
         request += 1; let mine = request
         note()
-        close(); time = start; playing = false
+        close(); time = start; playing = false; loading = false
         let hold = UIApplication.shared.beginBackgroundTask()
         defer { UIApplication.shared.endBackgroundTask(hold) }
         var skipped = 0
@@ -290,7 +303,7 @@ final class Player: NSObject {
                 index = (index + 1) % queue.count; time = 0; continue
             }
             if skipped > 0 { Library.shared.say(skipped == 1 ? "Skipped a song that could not be downloaded" : "Skipped \(skipped) songs that could not be downloaded") }
-            if autoplay { play() }
+            if autoplay { play() } else { info() }
             store()
             Library.shared.emptyVisitors(but: Set(queue[max(0, index - 1)..<min(queue.count, index + 3)]))
             // Have the next song ready before this one ends, so playback carries on with the screen locked.
@@ -353,7 +366,7 @@ final class Player: NSObject {
 
     private func store() {
         let d = UserDefaults.standard
-        d.set(queue, forKey: "queue"); d.set(original, forKey: "original"); d.set(shuffled, forKey: "shuffled"); d.set(repeating.rawValue, forKey: "repeating"); d.set(index, forKey: "queueIndex"); d.set(time, forKey: "queueTime")
+        d.set(queue, forKey: "queue"); d.set(original, forKey: "original"); d.set(shuffled, forKey: "shuffled"); d.set(repeating.rawValue, forKey: "repeating"); d.set(index, forKey: "queueIndex"); d.set(grown as Any?, forKey: "grown"); d.set(time, forKey: "queueTime")
     }
 
     // MARK: Lock screen and headphones

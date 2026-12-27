@@ -7,6 +7,8 @@ final class Listening {
     private(set) var years: [Int: Year] = [:]
     /// Everything ever heard here, on Spotify or YouTube Music, by the names the weekly mix uses.
     @ObservationIgnored private(set) var known: Set<String> = []
+    /// When the files were last written, so an unchanged history is not worked out again.
+    @ObservationIgnored private var stamp: [Date?] = []
     @ObservationIgnored private let writer = DispatchQueue(label: "app.keeps.heard")
 
     /// One line per listen, added at the end, so a long history never has to be written again.
@@ -35,6 +37,9 @@ final class Listening {
     }
 
     func load() async {
+        let now = ["keeps", "year", "all", "tube"].map { (try? FileManager.default.attributesOfItem(atPath: Files.heard($0).path))?[.modificationDate] as? Date }
+        guard now != stamp else { return }
+        stamp = now
         (years, known) = await Task.detached(priority: .userInitiated) {
             let own = ((try? Data(contentsOf: Files.heard("keeps"))) ?? Data()).split(separator: 10).compactMap { try? JSONDecoder().decode(Listen.self, from: Data($0)) }
             let all = Year.join(Self.stored("year"), Self.stored("all")) + Self.stored("tube") + own
@@ -99,6 +104,8 @@ struct YearView: View {
     /// The month whose songs are being looked up.
     @State private var finding: Int?
     @State private var search: Task<Void, Never>?
+    /// The month whose songs play.
+    @State private var sounding: Int?
     private static let moods = ["dream", "energy", "night", "evening", "calm", "dream", "energy"]
     static func art(_ year: Int, _ n: Int) -> Art { Art.make(seed: UInt32(year * 10 + n), mood: moods[n]) }
 
@@ -121,7 +128,7 @@ struct YearView: View {
         }
         .task(id: which) {
             // A search begun on another year must not start playing here.
-            search?.cancel(); finding = nil; card = nil
+            search?.cancel(); finding = nil; sounding = nil; card = nil
             guard let y, !y.made else { return }
             let drawn = await picture(y)
             if !Task.isCancelled { card = drawn }
@@ -189,7 +196,7 @@ struct YearView: View {
             slide(y, 2) { Text("Your top songs").font(.keeps(34, .bold)).padding(.bottom, 18); ForEach(Array(songs.enumerated()), id: \.element.id) { row($0 + 1, $1, "\($1.artist), \(times($1.plays))") } }
             slide(y, 3) { Text("Your top artists").font(.keeps(34, .bold)).padding(.bottom, 18); ForEach(Array(artists.enumerated()), id: \.element.id) { row($0 + 1, $1, "\(($1.seconds / 60).formatted()) minutes", round: true) } }
             slide(y, 4) {
-                Text("\(Calendar.current.standaloneMonthSymbols[best]) was your loudest month").font(.keeps(34, .bold))
+                Text("You listened most in \(Calendar.current.standaloneMonthSymbols[best])").font(.keeps(34, .bold))
                 Text("\(y.months[best].formatted()) minutes").font(.keeps(19)).padding(.bottom, 30)
                 HStack(alignment: .bottom, spacing: 7) {
                     ForEach(0..<12, id: \.self) { m in
@@ -233,14 +240,15 @@ struct YearView: View {
 
     private func month(_ m: Int, _ top: [Year.Top]) -> some View {
         let name = Calendar.current.standaloneMonthSymbols[m]
+        let on = sounding == m && Player.shared.playing
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(name).font(.keeps(30, .bold)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Button { play(m, top) } label: {
-                    ZStack { if finding == m { ProgressView().tint(.black) } else { Glyph("play", 18, fill: true).foregroundStyle(.black) } }
+                Button { if sounding == m, Player.shared.current != nil { Player.shared.toggle() } else { play(m, top) } } label: {
+                    ZStack { if finding == m { ProgressView().tint(.black) } else { Glyph(on ? "pause" : "play", 18, fill: true).foregroundStyle(.black) } }
                         .frame(width: 46, height: 46).background(.white, in: Circle())
-                }.buttonStyle(.plain).accessibilityLabel("Play \(name)")
+                }.buttonStyle(.plain).accessibilityLabel(on ? "Pause" : "Play \(name)")
             }
             if let s = top.first {
                 TopPicture(top: s, track: owned[s.id]).frame(width: 220, height: 220).padding(.vertical, 10)
@@ -267,7 +275,7 @@ struct YearView: View {
             var visited = found.isEmpty ? [] : library.visit(found)
             let all = ids.compactMap { $0 ?? (visited.isEmpty ? nil : visited.removeFirst()) }
             finding = nil
-            if let start = all.first { Player.shared.play(all, from: start) } else { library.say("None of these songs could be played") }
+            if let start = all.first { Player.shared.play(all, from: start); sounding = m } else { library.say("None of these songs could be played") }
         }
     }
 

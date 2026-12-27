@@ -38,6 +38,7 @@ final class Videos {
 
     func save(_ t: Track) {
         guard !here.contains(t.id), tasks[t.id] == nil else { return }
+        Library.shared.keep(t.id)   // a saved video belongs to a saved song, or it could not be found again
         arriving[t.id] = 0; problems[t.id] = nil
         tasks[t.id] = Task {
             let hold = UIApplication.shared.beginBackgroundTask()

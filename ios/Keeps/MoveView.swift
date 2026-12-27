@@ -11,22 +11,33 @@ struct MoveView: View {
     @State private var lists: Set<String> = []
     @State private var liked = true
     @State private var albums = true
+    @State private var download = true
+    /// Counts the moves begun here, so the page starts again at the top.
+    @State private var moves = 0
     /// When Spotify's page was opened to ask for the file, so that coming back shows where one was.
     @AppStorage("askedSpotify") private var asked = 0.0
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Form {
-            let going = library.saved.adding.filter { a in ["file:", Library.liked, "album:"].contains { a.list?.hasPrefix($0) == true } }
+            let going = library.saved.adding.filter { $0.later != nil }
             if !going.isEmpty { Section("Your move") { ForEach(going) { AddingRow(adding: $0).listRowInsets(EdgeInsets()) } } }
-            if let data { found(data) } else { steps }
-        }
+            if let data { found(data) } else if moves > 0 { started } else { steps }
+        }.id(moves)
         .font(.keeps(17)).foregroundStyle(Color.ink)
         .scrollIndicators(.hidden).navigationTitle("Bring your Spotify").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip, .json, .folder, .commaSeparatedText, .tabSeparatedText, .plainText], allowsMultipleSelection: true) { r in
             if case .success(let files) = r { Task { await read(files) } }
         }
         .alert("Nothing to bring", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {} message: { Text(note ?? "") }
+    }
+
+    private var started: some View {
+        Section {
+            Text("Your move has started").font(.keeps(17, .bold))
+            Text("Leave the app open until every song is found. You can listen meanwhile. If you close it, it goes on next time.").font(.keeps(15))
+            Button("Bring something else") { moves = 0 }
+        }
     }
 
     @ViewBuilder private var steps: some View {
@@ -36,16 +47,16 @@ struct MoveView: View {
             comes(Glyph("headphones", 18, fill: true), "Your listening history, for Your year")
         }
         Section {
-            step(1, "Ask Spotify for your file", "Under Download your data, tick Account data, and Extended streaming history for all years. Then confirm in the email Spotify sends.", done: asked > 0)
-            if asked > 0 { Text("Asked on \(Date(timeIntervalSince1970: asked).formatted(.dateTime.day().month(.wide)))").font(.keeps(15)).foregroundStyle(Color.soft) }
+            step(1, "Ask Spotify for your file", "Sign in, find Download your data and tick Account data. That has your playlists and liked songs. Tick Extended streaming history too if you want all your past years. Then confirm in the email Spotify sends.")
+            if asked > 0 { Text("You opened Spotify's page on \(Date(timeIntervalSince1970: asked).formatted(.dateTime.day().month(.wide)))").font(.keeps(15)).foregroundStyle(Color.soft) }
             Button("Open Spotify's page") {
                 if asked == 0 { asked = Date().timeIntervalSince1970 }
                 openURL(URL(string: "https://www.spotify.com/account/privacy/")!)
             }.buttonStyle(Pill(strong: asked == 0))
         }
-        Section { step(2, "Wait for the email", "Spotify says how long it takes. Download the file and leave it zipped. If two files come, choose each one here.") }
+        Section { step(2, "Wait for the email", "It takes a few days. Open the email on this iPhone, tap the download button and leave the file zipped. The long history comes later in a second email. You do not have to wait for it.") }
         Section {
-            step(3, "Choose the file here", "The file stays on this iPhone.")
+            step(3, "Choose the file here", "Tap the button, open Downloads and tap the zip from Spotify. It stays on this iPhone.")
             chooser(strong: asked > 0)
         }
         Section("Only one playlist?") {
@@ -69,9 +80,9 @@ struct MoveView: View {
         HStack(spacing: 14) { glyph; Text(words).font(.keeps(16)) }
     }
 
-    private func step(_ n: Int, _ title: String, _ words: String, done: Bool = false) -> some View {
+    private func step(_ n: Int, _ title: String, _ words: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Group { if done { Glyph("tick", 16) } else { Text("\(n)").font(.keeps(15, .bold)) } }
+            Text("\(n)").font(.keeps(15, .bold))
                 .foregroundStyle(Color.ground).frame(width: 30, height: 30).background(Color.ink, in: Circle())
             VStack(alignment: .leading, spacing: 4) { Text(title).font(.keeps(17, .medium)); Text(words).font(.keeps(15)).foregroundStyle(Color.soft) }
         }.padding(.vertical, 4)
@@ -85,19 +96,24 @@ struct MoveView: View {
     @ViewBuilder private func found(_ d: SpotifyData) -> some View {
         if !d.liked.isEmpty || !d.albums.isEmpty {
             Section {
-                if !d.liked.isEmpty { Toggle(isOn: $liked) { line("Liked songs", d.liked.count.songs + ", to Favorites") } }
-                if !d.albums.isEmpty { Toggle(isOn: $albums) { line("Saved albums", d.albums.count == 1 ? "1 album" : "\(d.albums.count) albums") } }
+                if !d.liked.isEmpty { Toggle(isOn: $liked) { line("Liked songs", d.liked.count.songs + ", to Favorites") }.tint(.green) }
+                if !d.albums.isEmpty { Toggle(isOn: $albums) { line("Saved albums", d.albums.count == 1 ? "1 album" : "\(d.albums.count) albums") }.tint(.green) }
             }
         }
         if !d.lists.isEmpty {
             Section("Playlists") {
                 ForEach(d.lists) { l in
-                    Toggle(isOn: Binding(get: { lists.contains(l.id) }, set: { if $0 { lists.insert(l.id) } else { lists.remove(l.id) } })) { line(l.name, l.songs.count.songs) }
+                    Toggle(isOn: Binding(get: { lists.contains(l.id) }, set: { if $0 { lists.insert(l.id) } else { lists.remove(l.id) } })) { line(l.name, l.songs.count.songs) }.tint(.green)
                 }
             }
         }
         let songs = Set((liked ? d.liked : []).map(\.id) + d.lists.filter { lists.contains($0.id) }.flatMap { $0.songs.map(\.id) }).count
         let any = songs > 0 || (albums && !d.albums.isEmpty)
+        if any {
+            Section {
+                Toggle(isOn: $download) { line("Download the songs now", "Off: they are listed, and each one downloads when you play it") }.tint(.green)
+            }
+        }
         Section {
             if any { Button(songs > 0 ? "Move \(songs.songs)" : "Move the albums") { move(d) }.font(.keeps(17, .bold)) }
             Button("Choose another file") { data = nil; note = nil }
@@ -105,7 +121,7 @@ struct MoveView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !d.year.isEmpty || !d.all.isEmpty { Text("What you listened to is saved. See it in Profile, under Your year.") }
                 if !d.tube.isEmpty { Text("Your YouTube listening is saved for Your year. The file does not say how long each song played, so each counts as 3 minutes.") }
-                if songs > 0 { Text("The songs come from YouTube and take about \((songs * 3_500_000).fileSize). Leave the app open while it looks them up. If you close it, it goes on next time.") }
+                if songs > 0 { Text(download ? "The songs come from YouTube and take about \((songs * 3_500_000).fileSize). Use Wi-Fi, or they come over mobile data." : "The songs come from YouTube.") }
             }.font(.keeps(14))
         }.tint(Color.ink)
     }
@@ -116,10 +132,10 @@ struct MoveView: View {
 
     private func move(_ d: SpotifyData) {
         // The last one asked for is done last, and liked songs matter most.
-        if albums { d.albums.reversed().forEach { library.move(album: $0) } }
-        if liked { library.move("Liked songs", d.liked, favorites: true) }
-        for l in d.lists where lists.contains(l.id) { library.move(l.name, l.songs) }
-        data = nil
+        if albums { d.albums.reversed().forEach { library.move(album: $0, later: !download) } }
+        if liked { library.move("Liked songs", d.liked, favorites: true, later: !download) }
+        for l in d.lists where lists.contains(l.id) { library.move(l.name, l.songs, later: !download) }
+        data = nil; moves += 1
     }
 
     private func choose() {
@@ -138,7 +154,7 @@ struct MoveView: View {
             var d = SpotifyData()
             for f in files {
                 let open = f.startAccessingSecurityScopedResource(); defer { if open { f.stopAccessingSecurityScopedResource() } }
-                let inside = (FileManager.default.enumerator(at: f, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { ["json", "csv", "tsv", "txt"].contains($0.pathExtension.lowercased()) }
+                let inside = (FileManager.default.enumerator(at: f, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []).filter { ["zip", "json", "csv", "tsv"].contains($0.pathExtension.lowercased()) }
                 for u in inside.isEmpty ? [f] : inside {
                     guard let raw = try? Data(contentsOf: u) else { continue }
                     if raw.starts(with: [0x50, 0x4B]) { for z in Zip.files(raw) { d.read(z.data, name: z.name) } } else { d.read(raw, name: u.lastPathComponent) }
