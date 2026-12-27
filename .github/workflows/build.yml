@@ -35,9 +35,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: a, tests: "testAWholePlaylist testBackgroundCarriesOn testBScrolling testFavoritesAndSwipe testVideo" }
-          - { part: b, tests: "testAlbumAndHistory testCopiedLink testCoversAndProfile testListening" }
-          - { part: c, tests: "testRealSignInPage testSoundCloud testSpotify testYouTubeAccount testZIcon" }
+          - { part: a, tests: "testAWholePlaylist testBackgroundCarriesOn testBScrolling" }
+          - { part: b, tests: "testCoversAndProfile testListening testCopiedLink" }
+          - { part: c, tests: "testAlbumAndHistory testFavoritesAndSwipe testVideo testSpotify" }
+          - { part: d, tests: "testRealSignInPage testSoundCloud testYouTubeAccount testZIcon" }
     steps:
       - uses: actions/checkout@v4
       - run: |
