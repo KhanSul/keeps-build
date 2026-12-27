@@ -229,6 +229,14 @@ final class KeepsTests: XCTestCase {
         XCTAssertTrue(film.waitForExistence(timeout: 60)); sleep(3); shot("60-video")
         app.segmentedControls.buttons["Song"].tap(); sleep(2); XCTAssertFalse(film.exists); XCTAssertTrue(app.buttons["Pause"].firstMatch.exists, "the song plays on")
         app.segmentedControls.buttons["Video"].tap(); XCTAssertTrue(film.waitForExistence(timeout: 10))
+        // The sound has to go on with Keeps in the background.
+        app.buttons["Repeat"].tap(); app.buttons["Repeat"].tap()   // this one song, whatever its length
+        let place = app.sliders["Position"].firstMatch
+        place.adjust(toNormalizedSliderPosition: 0.05); sleep(1); let before = place.value as? String ?? ""
+        XCUIDevice.shared.press(.home); sleep(8); app.activate()
+        let after = place.value as? String ?? ""
+        let seconds = { (s: String) in s.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
+        XCTAssertGreaterThanOrEqual(seconds(after) - seconds(before), 6, "went on in the background, \(before) to \(after)"); sleep(2)
         film.tap(); sleep(3); shot("64-video-full")
         let close = app.buttons["Close full screen"].firstMatch
         if !close.exists { app.buttons["full video"].firstMatch.tap() }

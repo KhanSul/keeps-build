@@ -14,8 +14,8 @@ struct MoveView: View {
 
     var body: some View {
         Form {
-            let going = library.saved.adding.filter { $0.next != nil || $0.list?.hasPrefix("album:") == true }
-            if !going.isEmpty { Section("Moving now") { ForEach(going) { AddingRow(adding: $0).listRowInsets(EdgeInsets()) } } }
+            let going = library.saved.adding.filter { a in ["file:", Library.liked, "album:"].contains { a.list?.hasPrefix($0) == true } }
+            if !going.isEmpty { Section("Your move") { ForEach(going) { AddingRow(adding: $0).listRowInsets(EdgeInsets()) } } }
             if let data { found(data) } else { steps }
         }
         .font(.keeps(17)).foregroundStyle(Color.ink)

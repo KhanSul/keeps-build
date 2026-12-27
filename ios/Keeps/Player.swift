@@ -198,13 +198,14 @@ final class Player: NSObject, AVAudioPlayerDelegate {
                     let asset = AVURLAsset(url: Videos.file(id)), length = try await asset.load(.duration).seconds
                     let f = AVPlayer(playerItem: AVPlayerItem(asset: asset))
                     f.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible   // the sound goes on with the screen locked
-                    if start > 0, skipped == 0 { await f.seek(to: CMTime(seconds: min(start, max(0, length - 1)), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                    // Video and song differ in length. Past the end of the other one, it starts over.
+                    if start > 0, start < length - 1, skipped == 0 { await f.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
                     guard mine == request else { return }
                     filmLength = length; film = f
                 } else {
                     let a = try AVAudioPlayer(contentsOf: Files.audio(t))
                     a.delegate = self; a.prepareToPlay()
-                    if start > 0, skipped == 0 { a.currentTime = min(start, max(0, a.duration - 1)) }
+                    if start > 0, start < a.duration - 1, skipped == 0 { a.currentTime = start }
                     audio = a
                 }
                 if hearing?.id != t.id || start == 0 { fresh(t) }

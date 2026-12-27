@@ -53,7 +53,7 @@ final class Library {
         for i in saved.playlists.indices where saved.playlists[i].art == nil { saved.playlists[i].art = Art.make() }
         index()
         here = Files.present().intersection(byID.keys)
-        clearFinished()
+        clearFinished(all: false)
         Downloads.shared.onProgress = { [weak self] id, p in MainActor.assumeIsolated {
             // Small steps would redraw every list many times a second.
             guard let self, let old = self.arriving[id], p >= 1 || abs(p - old) > 0.03 else { return }
@@ -320,9 +320,10 @@ final class Library {
     /// Moves songs known only by name, as many as there are. They are looked up on YouTube bit by bit, and Keeps goes on where it was after a restart.
     func move(_ name: String, _ songs: [Item], favorites: Bool = false) {
         let l = favorites ? Self.liked : "file:" + name
-        guard !songs.isEmpty, !saved.adding.contains(where: { $0.list == l && $0.next != nil }) else { return }
+        guard !songs.isEmpty, !saved.adding.contains(where: { $0.list == l && $0.next != nil && $0.problem == nil }) else { return }
         let a = Adding(title: name, list: l, next: 0, of: songs.count)
         guard let d = try? JSONEncoder().encode(songs), (try? d.write(to: Files.move(a.id), options: .atomic)) != nil else { say("There is no space left on this iPhone"); return }
+        for old in saved.adding where old.list == l { try? FileManager.default.removeItem(at: Files.move(old.id)) }
         saved.adding.removeAll { $0.list == l }
         push(a)
     }
@@ -377,9 +378,10 @@ final class Library {
     func brought(_ a: Adding) -> [String]? { a.list == Self.liked ? (a.next == 0 ? nil : saved.likes) : a.playlist.flatMap { playlist($0)?.songs } }
     /// Songs of a list still on their way.
     func left(_ a: Adding) -> Int { (brought(a) ?? []).filter { saved.wanted.contains($0) }.count }
-    func clearFinished() {
+    /// At a launch, lists with songs YouTube does not have stay, so their names can still be read.
+    func clearFinished(all: Bool = true) {
         // Decided first, removed second: reading `saved` while changing it stops the app.
-        let done = Set(saved.adding.filter(finished).map(\.id))
+        let done = Set(saved.adding.filter { finished($0) && (all || $0.missing == nil) }.map(\.id))
         saved.adding.removeAll { done.contains($0.id) }; changed()
     }
 
@@ -599,7 +601,11 @@ final class Library {
         guard let l = a.list, let from = a.next, let d = try? Data(contentsOf: Files.move(a.id)), let all = try? JSONDecoder().decode([Item].self, from: d), from < all.count else {
             throw Trouble(text: "This list is gone. Choose your Spotify file again.", final: true)
         }
-        let part = Array(all[from..<min(from + 40, all.count)]), got = try await look(a, part, from: from, of: all.count), end = from + part.count
+        var size = 40
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["KEEPS_YT"] != nil { size = 2 }   // so the tests need several parts
+        #endif
+        let part = Array(all[from..<min(from + size, all.count)]), got = try await look(a, part, from: from, of: all.count), end = from + part.count
         offline = false; failures[a.id.uuidString] = nil
         guard let i = saved.adding.firstIndex(where: { $0.id == a.id }) else { return }
         let time = Date().timeIntervalSince1970, title = a.title ?? "Spotify"
@@ -622,7 +628,12 @@ final class Library {
         let lost = (saved.adding[i].missing ?? []) + Self.lost(part, got)
         saved.adding[i].missing = lost.isEmpty ? nil : lost
         for id in ids where !here.contains(id) { saved.wanted.insert(id); failures[id] = nil }
-        if end < all.count { saved.adding[i].next = end; again = true; return }
+        if end < all.count {
+            saved.adding[i].next = end
+            // iOS closes an app that works on too long unseen. The rest is done when Keeps is opened again.
+            if UIApplication.shared.backgroundTimeRemaining > 60 { again = true }
+            return
+        }
         saved.adding[i].next = nil; finding[a.id] = nil
         try? FileManager.default.removeItem(at: Files.move(a.id))
         if l != Self.liked, saved.adding[i].playlist == nil { saved.adding[i].problem = "YouTube has none of these songs." }
