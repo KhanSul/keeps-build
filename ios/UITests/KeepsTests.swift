@@ -63,9 +63,12 @@ final class KeepsTests: XCTestCase {
 
         // Tap: favorite, and nothing opens.
         app.swipeUp(); sleep(1)
-        let h = heart, p = h.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        p.tap()
-        XCTAssertTrue(app.staticTexts["1 song"].firstMatch.waitForExistence(timeout: 5), "it is in Favorites, which moves the rows down")
+        heart.tap()
+        XCTAssertTrue(app.staticTexts["1 song"].firstMatch.waitForExistence(timeout: 5), "it is in Favorites"); sleep(1)
+        // Favorites now has its shelf. From here on, another favorite must not move anything.
+        let h = heart, p = h.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), y0 = h.frame.midY, was = h.value as? String
+        p.tap(); sleep(1)
+        XCTAssertNotEqual(h.value as? String, was); XCTAssertEqual(h.frame.midY, y0, accuracy: 1, "rows stay where they are")
         XCTAssertFalse(app.staticTexts["Add to playlist"].exists)
 
         // Hold and let go in place: the list stays for ordinary taps.
@@ -112,6 +115,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["mini"].firstMatch.tap(); sleep(2); shot("09-player-dark")
         app.buttons["Close player"].tap(); sleep(1)
         tab("Discover"); XCTAssertTrue(app.staticTexts["Popular right now"].waitForExistence(timeout: 20) || any("Because you like").exists); sleep(1); shot("10-discover-dark")
+        XCTAssertTrue(app.staticTexts["Albums by Marlo & the Quiet"].exists); XCTAssertTrue(app.staticTexts["Artists you might like"].exists)
     }
 
     func testCoversAndProfile() {
@@ -169,7 +173,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["Download album"].tap()
         XCTAssertTrue(any("In your library, under Albums").waitForExistence(timeout: 30)); sleep(2)
         tab("Library"); shot("53-library-albums")
-        XCTAssertTrue(app.staticTexts["Albums"].exists)
+        XCTAssertTrue(app.staticTexts["Albums"].isHittable)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Market' AND label CONTAINS '3 songs'")).firstMatch.exists)
 
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2); shot("54-history")
@@ -206,7 +210,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["more Harbour Lights"].firstMatch.tap(); sleep(1); app.buttons["Save and watch video"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Delete video"].waitForExistence(timeout: 40)); sleep(4); shot("60-video")
         app.buttons["Close video"].tap(); sleep(1); tab("Library"); shot("61-videos")
-        XCTAssertTrue(app.buttons["Video, Harbour Lights"].exists)
+        XCTAssertTrue(app.buttons["Video, Harbour Lights"].isHittable)
     }
 
     /// The next song has to start while Keeps is in the background.
@@ -304,6 +308,21 @@ final class KeepsTests: XCTestCase {
         app = XCUIApplication(); app.launch(); sleep(2)
         app.tabBars.buttons["Discover"].firstMatch.tap(); sleep(2)
         app.buttons["Connect YouTube"].tap(); sleep(12); shot("46-google-sign-in")
+    }
+
+    /// The real YouTube Music: search, an artist, an album. Skipped when it does not answer the test computer.
+    func testRealSearch() throws {
+        app = XCUIApplication(); app.launch(); sleep(2); tab("Discover")
+        let field = app.textFields["Artist, album or song"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText("hozier\n")
+        let there = app.staticTexts["Artists"].waitForExistence(timeout: 30); sleep(3); shot("70-real-search")
+        try XCTSkipUnless(there || app.staticTexts["Songs"].exists, "YouTube did not answer")
+        XCTAssertTrue(app.staticTexts["Albums"].exists)
+        app.buttons.matching(NSPredicate(format: "label ==[c] 'Hozier'")).firstMatch.tap(); sleep(6); shot("71-real-artist")
+        XCTAssertTrue(app.staticTexts["Albums"].exists)
+        let album = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Hozier' AND label MATCHES '.*[0-9]{4}'")).firstMatch
+        album.tap(); XCTAssertTrue(app.buttons["Download album"].waitForExistence(timeout: 10)); sleep(5); shot("72-real-album")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES '.*[0-9]+ songs?'")).firstMatch.exists)
     }
 
     /// A copied link starts saving as soon as Add opens, and finishes.

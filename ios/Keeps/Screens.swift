@@ -42,7 +42,8 @@ struct HomeView: View {
                     if library.tracks.isEmpty { empty } else {
                         FavoritesCard().padding(.bottom, 10)
                         let likes = library.songs(library.saved.likes)
-                        ForEach(likes.prefix(6)) { t in SongRow(track: t, remove: { library.toggleLike(t.id) }, place: "Favorites") { player.play(likes.map(\.id), from: t.id) } }
+                        // Sideways, so a new favorite never moves the rows below under the finger.
+                        if !likes.isEmpty { shelf(Array(likes.prefix(20)), from: likes) }
                         let most = Array(library.mostPlayed.prefix(12))
                         if most.count > 2 { Heading("Most played"); shelf(most) }
                         Heading("Recently added")
@@ -63,11 +64,11 @@ struct HomeView: View {
             .font(.keeps(18)).foregroundStyle(Color.soft).padding(20)
     }
 
-    private func shelf(_ songs: [Track]) -> some View {
+    private func shelf(_ songs: [Track], from all: [Track]? = nil) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(songs) { t in
-                    Button { player.play(songs.map(\.id), from: t.id) } label: {
+                    Button { player.play((all ?? songs).map(\.id), from: t.id) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Cover(id: t.id, radius: 10).frame(width: 138)
                             Text(t.title).font(.keeps(15, .medium)).padding(.top, 5)
@@ -323,8 +324,6 @@ struct LibraryView: View {
 
     @ViewBuilder private var lists: some View {
         let albums = library.playlists.filter(\.isAlbum), own = library.playlists.filter { !$0.isAlbum }, videos = library.newest.filter { Videos.shared.here.contains($0.id) }
-        if !own.isEmpty { if !albums.isEmpty { Heading("Playlists") }; grid(own) }
-        if !albums.isEmpty { Heading("Albums"); grid(albums) }
         if !videos.isEmpty {
             Heading("Videos")
             ScrollView(.horizontal, showsIndicators: false) {
@@ -341,6 +340,8 @@ struct LibraryView: View {
                 }.padding(.horizontal, 20).padding(.top, 4)
             }
         }
+        if !albums.isEmpty { Heading("Albums"); grid(albums) }
+        if !own.isEmpty { if !albums.isEmpty || !videos.isEmpty { Heading("Playlists") }; grid(own) }
     }
 
     private func grid(_ all: [Playlist]) -> some View {
