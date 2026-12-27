@@ -1,17 +1,25 @@
-# Fast compile check on a branch named "check". Finds every compiler error without the slow simulator run.
+# Fast compile check on a branch named "check", on every kind of Mac at once. The first one ready is used.
 name: Check
 on:
   push: { branches: [check] }
 permissions: { contents: read }
+concurrency: { group: check, cancel-in-progress: true }
 jobs:
   check:
-    runs-on: macos-latest
-    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-26, macos-26-intel, macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - run: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening,Mix,Tones,Lyrics}.swift ios/Checks/main.swift -o check && curl -sL -A "Mozilla/5.0" https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M -o page.html; ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip page.html
       - if: always()
         run: |
-          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift ios/Shared/*.swift > log 2>&1 && R=0 || R=1
+          C="xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -target arm64-apple-ios18.0"
+          R=0; $C -D DEBUG ios/Keeps/*.swift ios/Shared/*.swift > log 2>&1 || R=1
+          $C -D WIDGETS -application-extension ios/Widgets/*.swift ios/Shared/*.swift >> log 2>&1 || R=1
+          xcrun --sdk iphonesimulator swiftc -parse ios/UITests/KeepsTests.swift >> log 2>&1 || R=1
           grep -E "error:|warning: (var|imm|unre)" log | sort -u || true
           exit $R

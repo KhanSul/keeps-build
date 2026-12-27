@@ -189,7 +189,8 @@ final class KeepsTests: XCTestCase {
         app.buttons["Back"].firstMatch.tap(); sleep(1); shot("98-home-played")
         XCTAssertTrue(app.staticTexts["Recently played"].exists); XCTAssertTrue(any(name).exists)
         openSongs(); XCTAssertTrue(app.scrollViews.staticTexts[name].firstMatch.exists, "saved from the player"); shot("99-songs-dark")
-        tab("Library"); app.buttons["Back"].firstMatch.tap(); sleep(1); app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Artists, '")).firstMatch.tap(); sleep(2); shot("89-artists")
+        if app.buttons["Back"].firstMatch.isHittable { app.buttons["Back"].firstMatch.tap(); sleep(1) }
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Artists, '")).firstMatch.tap(); sleep(2); shot("89-artists")
         app.terminate(); launch(look: "2", songs: [], taste: true); sleep(4)
         XCTAssertFalse(app.staticTexts["What do you like?"].exists, "asked only once")
     }
@@ -270,6 +271,8 @@ final class KeepsTests: XCTestCase {
         // The slider's own value lags in tests, so the time written below it is read.
         let clock = app.scrollViews["player"].staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-9]{2}")).firstMatch
         let before = clock.label
+        // Near the start, where the slider was put, and not still at the place it had reached.
+        XCTAssertTrue((1...12).contains(clock.label.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 }), "the slider moves the song: \(before)")
         XCUIDevice.shared.press(.home); sleep(8); app.activate()
         XCTAssertTrue(clock.waitForExistence(timeout: 10)); let after = clock.label
         let seconds = { (s: String) in s.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }

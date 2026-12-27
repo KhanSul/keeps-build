@@ -24,10 +24,14 @@ Start again. Your songs stay, as long as you use the same Apple ID and do not de
 - **A whole playlist:** copy the playlist's link instead. All its songs download and become a playlist in Keeps. Copy the
   same link again later and only the new songs are added. A private playlist must first be set to Unlisted or Public.
 - **From Spotify:** copy the link of a playlist, album or song in Spotify, then tap **Add** in Keeps. Keeps finds the same
-  songs on YouTube and makes the playlist. Up to 100 songs per playlist. Your own playlists must be public in Spotify.
-- **Everything from Spotify at once:** **Profile > Move from Spotify**. It takes the data file Spotify sends you, with all
-  playlists, liked songs, saved albums and what you listened to. No 100 song limit. Keep Keeps open while it looks songs up.
-- **Your year:** **Profile > Your year**, and on Home in December and January.
+  songs on YouTube and makes the playlist. A link brings up to 100 songs. Your own playlists must be public in Spotify.
+- **Everything from Spotify at once, any number of songs:** **Profile > Move from Spotify**, or Profile > Connected apps >
+  Spotify. It goes step by step: ask Spotify for your file, wait for the email, choose the file. It brings all playlists, liked
+  songs, saved albums and what you listened to. Leave the app open while it looks songs up.
+- **One long Spotify playlist without that file:** in Spotify on a computer, select its songs and copy them. Spotify may take
+  only 100 at a time, so scroll to the end, select again, and compare the number Keeps shows. Send the text to the iPhone,
+  copy it there and tap **Add**. Or choose a CSV file from a playlist exporter on the same page.
+- **Listening history from YouTube Music:** the same page explains the Google Takeout file. It counts in Your year.
 - **From SoundCloud:** copy the link of a song, then tap **Add**. The song comes from YouTube, so a remix or upload that is
   only on SoundCloud can't be saved. SoundCloud playlists don't work.
 - **What YouTube recommends to you:** Discover > **Connect YouTube**, and sign in with your Google account. The Music and
@@ -38,6 +42,7 @@ Start again. Your songs stay, as long as you use the same Apple ID and do not de
   Library under Albums. Searching in Add finds single songs.
 - **Saved something by mistake:** tap Add. **History** lists everything you saved, and the bin deletes a whole playlist or album at once.
 - **Delete one song:** swipe it to the left. In Favorites and playlists this only takes it out of that list. **Undo** shows for 5 seconds.
+- **Listen without saving:** a tap on a song in Discover, an album or an artist plays it. The plus saves it.
 - **Videos:** tap **Video** at the top of the big player. The song plays on while the video is saved, then the video takes the
   place of the cover. Tap it or turn the iPhone for full screen. Keep Keeps open while it downloads. Saved videos are in Library under Videos.
 - **YouTube's Share button** (set up once):
@@ -45,6 +50,17 @@ Start again. Your songs stay, as long as you use the same Apple ID and do not de
   2. Tap the **Link** field and choose **Shortcut Input**.
   3. Tap the **i** at the bottom, turn on **Show in Share Sheet**, and name the shortcut Keeps.
   4. In YouTube: Share > More > **Keeps**. The song downloads even while Keeps is closed.
+
+## Listening
+
+- **Home** opens with your Favorites. They scroll in place; the name opens the whole list. Below is what you played last.
+- **New for you:** 30 songs you have not heard, chosen from what you listen to. A new mix comes every Monday.
+- **Your taste** (Profile): genres and artists you like, for Discover and New for you.
+- **The three dots in the big player:** lyrics, sound, songs like this, artist, playlist, sleep timer.
+- **Sound** (also in Profile): presets, ten sliders, curves for some AirPods. Auto picks a preset by genre. Songs only, not videos.
+- **Your year** (Profile, any time): top songs and artists, and the top five of every month. It can show an example, too.
+- **Action button, Control Center, Siri, Shortcuts widget:** look for Keeps in the Shortcuts app. There are Play Favorites,
+  Shuffle Favorites, Play or pause and Next song.
 
 ## Space
 

@@ -260,7 +260,8 @@ final class Player: NSObject {
                 loading = false
                 if !ok {
                     skipped += 1
-                    if skipped >= queue.count || !queue.contains(where: { Library.shared.isHere($0) }) {
+                    let none = !queue.contains { Library.shared.isHere($0) }
+                    if skipped >= queue.count || none && (Library.shared.offline || skipped > 3) {
                         Library.shared.say(Library.shared.offline ? "This song is not downloaded, and there is no internet" : Library.shared.lastProblem); info(); return
                     }
                     index = (index + 1) % queue.count; time = 0; continue
@@ -291,6 +292,7 @@ final class Player: NSObject {
             if skipped > 0 { Library.shared.say(skipped == 1 ? "Skipped a song that could not be downloaded" : "Skipped \(skipped) songs that could not be downloaded") }
             if autoplay { play() }
             store()
+            Library.shared.emptyVisitors(but: Set(queue[max(0, index - 1)..<min(queue.count, index + 3)]))
             // Have the next song ready before this one ends, so playback carries on with the screen locked.
             if queue.indices.contains(index + 1) { let next = queue[index + 1]; Task { _ = await Library.shared.ensureHere(next) } } else { Task { await grow() } }
             return

@@ -52,7 +52,9 @@ struct MoveView: View {
             Text("Copy its link in Spotify and open Add. A link brings up to \(Spotify.most) songs.").font(.keeps(15))
         }
         Section("Longer than \(Spotify.most) songs") {
-            Text("In Spotify on a computer, select all the songs and copy them. Send that text to your iPhone, copy it there and paste it into Add. Or save the playlist as a CSV file with a playlist exporter and choose it here.").font(.keeps(15))
+            Text("The surest way is the file above. It has no limit.").font(.keeps(15))
+            Text("Faster, with a computer: select the songs in Spotify and copy them. Spotify may take only 100 at a time, so scroll to the end, select again, and compare the number Keeps shows. Send the text to your iPhone, copy it there and tap Add.").font(.keeps(15))
+            Text("A CSV file from a playlist exporter works too.").font(.keeps(15))
             chooser()
         }
         Section("Listened somewhere else?") {

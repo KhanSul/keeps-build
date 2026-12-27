@@ -7,13 +7,21 @@ final class Weekly {
     private(set) var mix = (try? Data(contentsOf: Files.base.appending(path: "mix.json"))).flatMap { try? JSONDecoder().decode(Mix.self, from: $0) }
     private(set) var busy = false
     private(set) var problem: String?
+    /// The taste changed while a mix was being made.
+    @ObservationIgnored private var once = false
 
     /// Something to go by: a few songs, or tastes.
     var possible: Bool { let l = Library.shared; return l.tracks.count > 2 || l.saved.genres?.isEmpty == false || l.saved.artists?.isEmpty == false }
 
     func refresh(again: Bool = false) async {
+        if busy { once = once || again; return }
+        await make(again)
+        while once { once = false; await make(true) }
+    }
+
+    private func make(_ again: Bool) async {
         let week = Mixer.week(.now), old = mix
-        guard !busy, possible, again || old?.week != week || old?.items.isEmpty == true else { return }
+        guard possible, !Library.shared.asks, again || old?.week != week || old?.items.isEmpty == true else { return }
         busy = true; problem = nil; defer { busy = false }
         let l = Library.shared, yt = YouTubeClient.shared
         await Listening.shared.load()
@@ -73,7 +81,7 @@ struct MixCard: View {
                     if weekly.busy { ProgressView() } else { Glyph("right", 13).foregroundStyle(Color.soft) }
                 }.padding(12).background(Color.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.horizontal, 14).padding(.top, 22)
-                .task(id: library.tracks.count > 2) { await weekly.refresh() }
+                .task(id: "\(library.tracks.count > 2) \(library.asks)") { await weekly.refresh() }
         }
     }
     static let art = Art(seed: 7, mood: "dream", shape: .aurora, colors: ["#2BD9A8", "#2A6BF2", "#7A2BE0"], dark: 0.1, glow: 0.7, flow: 0.8)

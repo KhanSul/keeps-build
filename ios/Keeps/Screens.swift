@@ -39,7 +39,9 @@ struct ItemRow: View {
 struct DiscoverView: View {
     @Environment(Library.self) private var library
     let visible: Bool
-    struct Page: Codable { var sections: [DiscoverSection] = []; var charts: [Item] = []; var made = Date.distantPast; var mine: YouTubeAccount.Feed?; var shelves: [Shelf]?; var alike: [Artist]? }
+    struct Page: Codable { var sections: [DiscoverSection] = []; var charts: [Item] = []; var made = Date.distantPast; var mine: YouTubeAccount.Feed?; var shelves: [Shelf]?; var alike: [Artist]?
+        /// What the person liked when this was made.
+        var taste: [String]? }
     struct Shelf: Codable, Identifiable { var artist: Artist; var albums: [Album]; var id: String { artist.id } }
     private let account = YouTubeAccount.shared
     @State private var signingIn = false
@@ -60,10 +62,9 @@ struct DiscoverView: View {
         }
         .sheet(isPresented: $signingIn) { SignInView() }
         .sheet(isPresented: $asking) { TastesView() }
-        // A changed taste shows right away.
-        .onChange(of: library.saved.genres) { page.made = .distantPast }
-        .onChange(of: library.saved.artists) { page.made = .distantPast }
     }
+
+    private var taste: [String] { (library.saved.genres ?? []) + (library.saved.artists ?? []).map(\.name) }
 
     private var content: some View {
         ScrollView(showsIndicators: false) {
@@ -83,7 +84,7 @@ struct DiscoverView: View {
         .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
         .refreshable { await load() }
         .onChange(of: account.on) { _, on in if on { Task { await mine() } } else { page.mine = nil; keep() } }
-        .task(id: visible) { if visible, page.made < Date().addingTimeInterval(-6 * 3600) || page.sections.isEmpty || page.shelves == nil || (account.on && page.mine == nil) { await load() } }
+        .task(id: "\(visible) \(taste)") { if visible, page.taste ?? [] != taste || page.made < Date().addingTimeInterval(-6 * 3600) || page.sections.isEmpty || page.shelves == nil || (account.on && page.mine == nil) { await load() } }
     }
 
     @ViewBuilder private func results(_ f: YouTubeClient.Found) -> some View {
@@ -188,7 +189,7 @@ struct DiscoverView: View {
         busy = true; defer { busy = false }
         await mine()
         do {
-            let yt = YouTubeClient.shared
+            let yt = YouTubeClient.shared, liked = taste
             var used = Set(library.tracks.compactMap(\.videoId))
             var names = Set(library.tracks.map { Self.plain($0.title) })
             async let charts = yt.charts()
@@ -208,7 +209,7 @@ struct DiscoverView: View {
                 new.forEach { used.insert($0.videoId!) }
                 if !new.isEmpty { sections.append(DiscoverSection(title: g, seed: "genre " + g, items: Array(new))) }
             }
-            page.sections = sections
+            page.sections = sections; page.taste = liked
             await artists()
             if let c = try? await charts, !c.isEmpty { page.charts = c }
             page.made = Date(); problem = nil

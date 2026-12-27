@@ -118,6 +118,11 @@ final class Library {
         return ids
     }
 
+    /// Similar songs can go on for hours, so the files of the ones already played go. The songs stay listed.
+    func emptyVisitors(but near: Set<String>) {
+        for id in guest where here.contains(id) && !near.contains(id) { try? FileManager.default.removeItem(at: Files.audio(id)); here.remove(id) }
+    }
+
     /// A visitor that is liked, or put in a playlist, moves in.
     func keep(_ id: String) {
         guard guest.contains(id), var t = byID[id] else { return }
