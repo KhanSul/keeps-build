@@ -232,14 +232,17 @@ final class KeepsTests: XCTestCase {
         // The sound has to go on with Keeps in the background.
         app.buttons["Repeat"].tap(); app.buttons["Repeat"].tap()   // this one song, whatever its length
         let place = app.sliders["Position"].firstMatch
-        place.adjust(toNormalizedSliderPosition: 0.05); sleep(1); let before = place.value as? String ?? ""
+        place.adjust(toNormalizedSliderPosition: 0.05); sleep(1)
+        // The slider's own value lags in tests, so the time written below it is read.
+        let clock = app.scrollViews["player"].staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-9]{2}")).firstMatch
+        let before = clock.label
         XCUIDevice.shared.press(.home); sleep(8); app.activate()
-        let after = place.value as? String ?? ""
+        XCTAssertTrue(clock.waitForExistence(timeout: 10)); let after = clock.label
         let seconds = { (s: String) in s.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
         XCTAssertGreaterThanOrEqual(seconds(after) - seconds(before), 6, "went on in the background, \(before) to \(after)"); sleep(2)
         film.tap(); sleep(3); shot("64-video-full")
         let close = app.buttons["Close full screen"].firstMatch
-        if !close.exists { app.buttons["full video"].firstMatch.tap() }
+        sleep(4); XCTAssertFalse(close.exists, "the buttons go away"); app.buttons["full video"].firstMatch.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5)); close.tap(); sleep(3); shot("65-video-back")
         XCTAssertTrue(film.exists); app.buttons["Close player"].tap(); sleep(1); tab("Library"); shot("61-videos")
         XCTAssertTrue(app.buttons["Video, Harbour Lights"].isHittable)
