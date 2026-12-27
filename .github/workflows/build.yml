@@ -1,0 +1,50 @@
+name: Build Keeps
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: build, cancel-in-progress: true }
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          xcodebuild -version; xcrun simctl list runtimes | grep iOS
+          brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+          cd ios && xcodegen generate
+      - name: Check the cover drawing
+        run: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild -project Keeps.xcodeproj -scheme Keeps -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath ../dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | grep -E 'error:|warning: .*swift|BUILD|\*\*' || true
+          test -d ../dd/Build/Products/Release-iphoneos/Keeps.app
+          mkdir -p ../out/Payload && cp -R ../dd/Build/Products/Release-iphoneos/Keeps.app ../out/Payload/
+          cd ../out && zip -qry Keeps.ipa Payload && ls -la Keeps.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: Keeps-ipa, path: out/Keeps.ipa }
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: a, tests: "testAWholePlaylist testBackgroundCarriesOn testBScrolling testFavoritesAndSwipe testVideo" }
+          - { part: b, tests: "testAlbumAndHistory testCopiedLink testCoversAndProfile testListening" }
+          - { part: c, tests: "testRealSignInPage testSoundCloud testSpotify testYouTubeAccount testZIcon" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+          cd ios && xcodegen generate
+      - name: Test on a simulated iPhone
+        run: ONLY="$(printf -- '-only-testing:UITests/KeepsTests/%s ' ${{ matrix.tests }})" bash ios/UITests/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "screenshots-${{ matrix.part }}", path: shots, if-no-files-found: ignore }

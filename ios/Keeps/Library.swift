@@ -1,0 +1,585 @@
+import SwiftUI
+import Observation
+import UIKit
+
+@MainActor @Observable
+final class Library {
+    static let shared = Library()
+    static let favorites = "favorites"
+
+    private(set) var saved = Saved()
+    private(set) var here: Set<String> = []
+    private(set) var arriving: [String: Double] = [:]
+    var toast: String?
+    /// What the last removal took away. Offered for as long as its message shows.
+    struct Undo { var tracks: [Track], here: Set<String>, likes: [String], playlists: [Playlist], history: [Past]? }
+    private(set) var undo: Undo?
+    /// True after a request failed for lack of a connection, until one works again.
+    private(set) var offline = false
+
+    @ObservationIgnored private var byID: [String: Track] = [:]
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var failures: [String: (count: Int, next: Date)] = [:]
+    /// The playlist a just copied song came from, offered as a whole.
+    var offered: String?
+    /// How many songs of a Spotify list have been looked up.
+    private(set) var finding: [UUID: (done: Int, of: Int)] = [:]
+    /// Set while YouTube wants fewer requests.
+    private(set) var resting: Date?
+    @ObservationIgnored private var rests = 0
+    @ObservationIgnored private var coverTask: Task<Void, Never>?
+    @ObservationIgnored private var clipboard = -1
+    @ObservationIgnored private var working = false
+    @ObservationIgnored private var again = false
+    /// Why the last song asked for could not be fetched.
+    @ObservationIgnored private(set) var lastProblem = ""
+    @ObservationIgnored private var urgent: [String: Task<Bool, Never>] = [:]
+
+    var tracks: [Track] { saved.tracks }
+    var playlists: [Playlist] { saved.playlists }
+    var limitGB: Int { UserDefaults.standard.integer(forKey: "limitGB") }
+
+    private init() {
+        if let d = try? Data(contentsOf: Files.state) {
+            if let s = try? JSONDecoder().decode(Saved.self, from: d) { saved = s; Files.dropPhotos(except: Set(s.playlists.compactMap { $0.art?.photo })) } else {
+                // Never overwrite something we could not read.
+                try? FileManager.default.moveItem(at: Files.state, to: Files.base.appending(path: "state-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
+            }
+        }
+        saved.startHistory()
+        for i in saved.playlists.indices where saved.playlists[i].art == nil { saved.playlists[i].art = Art.make() }
+        index()
+        here = Files.present().intersection(byID.keys)
+        clearFinished()
+        Downloads.shared.onProgress = { [weak self] id, p in MainActor.assumeIsolated {
+            // Small steps would redraw every list many times a second.
+            guard let self, let old = self.arriving[id], p >= 1 || abs(p - old) > 0.03 else { return }
+            self.arriving[id] = p
+        } }
+        Downloads.shared.onDone = { [weak self] id, problem in MainActor.assumeIsolated { self?.arrived(id, problem) } }
+        Downloads.shared.wake()
+    }
+
+    // MARK: Looking things up
+
+    func track(_ id: String) -> Track? { byID[id] }
+    func isLiked(_ id: String) -> Bool { saved.likes.contains(id) }
+    func isHere(_ id: String) -> Bool { here.contains(id) }
+    func songs(_ ids: [String]) -> [Track] { ids.compactMap { byID[$0] } }
+    func playlist(_ id: UUID) -> Playlist? { saved.playlists.first { $0.id == id } }
+    var newest: [Track] { saved.tracks.sorted { $0.added > $1.added } }
+    var mostPlayed: [Track] {
+        saved.tracks.filter { saved.plays[$0.id, default: 0] > 1 }
+            .sorted { (saved.plays[$0.id, default: 0], $0.added) > (saved.plays[$1.id, default: 0], $1.added) }
+    }
+    var bytesHere: Int { saved.tracks.reduce(0) { $0 + (here.contains($1.id) ? $1.size : 0) } }
+
+    private func index() { byID = Dictionary(saved.tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+
+    // MARK: Favorites and playlists
+
+    func toggleLike(_ id: String) {
+        if let i = saved.likes.firstIndex(of: id) { let u = before([]); saved.likes.remove(at: i); say("Removed from Favorites", undo: u) }
+        else { saved.likes.insert(id, at: 0); say("Added to Favorites") }
+        changed()
+    }
+
+    func toggle(_ song: String, in list: UUID) {
+        guard let i = saved.playlists.firstIndex(where: { $0.id == list }) else { return }
+        let name = saved.playlists[i].name
+        if let k = saved.playlists[i].songs.firstIndex(of: song) { let u = before([]); saved.playlists[i].songs.remove(at: k); say("Removed from \(name)", undo: u) }
+        else { saved.playlists[i].songs.append(song); say("Added to \(name)") }
+        changed()
+    }
+
+    func newPlaylist(_ name: String, with songs: [String], artist: String? = nil) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        saved.playlists.insert(Playlist(name: name, songs: songs, art: Art.make(), artist: artist), at: 0)
+        say("Created \(name)")
+        changed()
+    }
+
+    /// Artists with several songs here and no playlist of their own yet.
+    var suggestedArtists: [Artists.Group] {
+        let have = Set(saved.playlists.compactMap(\.artist))
+        return Artists.groups(newest.map { ($0.id, $0.artist) }).filter { !have.contains($0.id) }
+    }
+
+    /// Puts a new song into the library, and into its artist's playlist if there is one.
+    private func insert(_ t: Track) {
+        saved.tracks.append(t); byID[t.id] = t
+        for i in saved.playlists.indices { if let a = saved.playlists[i].artist, !saved.playlists[i].songs.contains(t.id), Artists.matches(t.artist, a) { saved.playlists[i].songs.append(t.id) } }
+    }
+
+    /// Everything needed to rebuild the library, as plain text.
+    func backup() -> URL? {
+        func lines(_ ids: [String]) -> String { songs(ids).map { "\($0.artist) - \($0.title)\n\($0.link)" }.joined(separator: "\n") }
+        let day = Date().formatted(.iso8601.year().month().day())
+        var parts = ["KEEPS BACKUP \(day)\n\(saved.tracks.count.songs), \(saved.playlists.count) playlists"]
+        parts.append("=== FAVORITES (\(saved.likes.count)) ===\n" + lines(saved.likes))
+        for p in saved.playlists {
+            let more = [p.source.map { $0.hasPrefix("spotify:") ? "From https://open.spotify.com/\($0.dropFirst(8))" : "From https://www.youtube.com/playlist?list=\($0)" }, p.artist.map { "Artist playlist: \($0)" }].compactMap { $0 }
+            parts.append((["=== PLAYLIST: \(p.name) (\(p.songs.count)) ==="] + more + [lines(p.songs)]).joined(separator: "\n"))
+        }
+        parts.append("=== ALL SONGS, NEWEST FIRST (\(saved.tracks.count)) ===\n" + lines(newest.map(\.id)))
+        let u = FileManager.default.temporaryDirectory.appending(path: "Keeps backup \(day).txt")
+        do { try parts.joined(separator: "\n\n").write(to: u, atomically: true, encoding: .utf8); return u } catch { return nil }
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let i = saved.playlists.firstIndex(where: { $0.id == id }) else { return }
+        saved.playlists[i].name = name; changed()
+    }
+
+    func setArt(_ id: UUID, _ art: Art) {
+        guard let i = saved.playlists.firstIndex(where: { $0.id == id }) else { return }
+        saved.playlists[i].art = art; changed()
+    }
+
+    func deletePlaylist(_ id: UUID) { saved.playlists.removeAll { $0.id == id }; changed() }
+
+    func played(_ id: String) {
+        saved.plays[id, default: 0] += 1
+        saved.lastPlayed[id] = Date().timeIntervalSince1970
+        changed()
+    }
+
+    // MARK: Downloaded or not
+
+    func bring(_ ids: [String]) {
+        for id in ids where !here.contains(id) && byID[id]?.videoId != nil { saved.wanted.insert(id); failures[id] = nil }
+        changed(); Task { await self.step() }
+    }
+
+    /// Frees space. The song stays in the library with its YouTube link, so it can be downloaded again.
+    func offload(_ ids: [String]) {
+        var kept = 0
+        for id in ids {
+            guard let t = byID[id] else { continue }
+            saved.wanted.remove(id)
+            if arriving[id] != nil { Downloads.shared.cancel(id); arriving[id] = nil }
+            Downloads.shared.dropPieces(id)
+            if id == Player.shared.current { if Player.shared.playing { kept += 1; continue } else { Player.shared.letGo() } }
+            try? FileManager.default.removeItem(at: Files.audio(t))
+            here.remove(id)
+        }
+        say(kept > 0 && ids.count == 1 ? "This song is playing, so it stays for now" : ids.count == 1 ? "Download removed. The song stays in your library" : "Downloads removed. The songs stay in your library")
+        changed()
+    }
+
+    /// Fetches one song right now, for playing. Fails quickly without a connection, so the player can skip on.
+    /// It uses an ordinary connection: iOS may hold background downloads back for as long as it likes.
+    func ensureHere(_ id: String) async -> Bool {
+        if here.contains(id) { return true }
+        if let t = urgent[id] { return await t.value }
+        guard let v = byID[id]?.videoId else { lastProblem = "This song has no YouTube link."; return false }
+        let task = Task { () -> Bool in
+            Downloads.shared.cancel(id)
+            if arriving[id] == nil { arriving[id] = 0 }
+            do {
+                // A link can stop working halfway, so one new link is worth a try.
+                for last in [false, true] {
+                    do { try await Downloads.shared.now(id, YouTubeClient.shared.stream(v)); break }
+                    catch let t as Trouble { if t.final || t.offline || last { throw t } }
+                }
+                guard byID[id] != nil else { arriving[id] = nil; return false }
+                arrived(id, nil)
+                return true
+            } catch {
+                arriving[id] = nil
+                offline = (error as? Trouble)?.offline == true
+                lastProblem = error.localizedDescription
+                return false
+            }
+        }
+        urgent[id] = task
+        let ok = await task.value
+        urgent[id] = nil
+        return ok
+    }
+
+    private func arrived(_ id: String, _ problem: Trouble?) {
+        arriving[id] = nil
+        let i = saved.adding.firstIndex { $0.trackId == id }
+        if let problem {
+            offline = problem.offline
+            // Being offline is nobody's fault: wait, and carry on when the connection is back.
+            let n = (failures[id]?.count ?? 0) + (problem.offline ? 0 : 1)
+            failures[id] = (n, Date().addingTimeInterval(problem.offline ? 8 : min(300, 3 * pow(2, Double(n)))))
+            if problem.busy { rest() }
+            if problem.final || n >= (problem.busy ? 12 : 5) {
+                saved.wanted.remove(id); failures[id] = nil
+                if let i { saved.adding[i].problem = problem.text }
+                say("\(byID[id]?.title ?? "A song") could not be downloaded. \(problem.text)")
+                // A new song that can never be fetched should not stay behind as an empty entry.
+                if problem.final, let i, byID[id]?.size == 0, !isLiked(id), !saved.playlists.contains(where: { $0.songs.contains(id) }) { saved.adding[i].trackId = nil; forget(id) }
+            }
+            changed()
+        } else {
+            offline = false; rests = 0
+            here.insert(id); saved.wanted.remove(id); failures[id] = nil
+            if let k = saved.tracks.firstIndex(where: { $0.id == id }) { saved.tracks[k].size = Files.size(Files.audio(id)); byID[id] = saved.tracks[k] }
+            if i != nil { say("Saved \(byID[id]?.title ?? "your song")") }
+            changed(); makeRoom(keeping: id)
+        }
+        // Without a connection the regular round tries again; starting one here would run through every waiting song at once.
+        if problem?.offline != true { Task { await self.step() } }
+    }
+
+    /// Everything waits a little, longer each time, instead of every song using up its own tries.
+    private func rest() {
+        guard (resting ?? .distantPast) <= Date() else { return }
+        rests += 1; resting = Date().addingTimeInterval(min(300, 20 * pow(2, Double(rests - 1))))
+    }
+
+    /// Keeps the space limit by dropping the songs not played for longest. Favorites are never dropped.
+    func makeRoom(keeping id: String? = nil) {
+        guard limitGB > 0 else { return }
+        var used = bytesHere
+        let old = saved.tracks.filter { here.contains($0.id) && $0.id != id && $0.id != Player.shared.current && !isLiked($0.id) }
+            .sorted { (saved.lastPlayed[$0.id] ?? $0.added) < (saved.lastPlayed[$1.id] ?? $1.added) }
+        for t in old {
+            if used <= limitGB * 1_000_000_000 { break }
+            try? FileManager.default.removeItem(at: Files.audio(t))
+            here.remove(t.id); used -= t.size
+        }
+    }
+
+    /// Deletes songs, and the playlist they came as once nothing is left in it.
+    func delete(_ ids: [String], with list: UUID? = nil) {
+        let u = before(ids), gone = Set(ids)
+        saved.adding.removeAll { $0.trackId.map { gone.contains($0) } ?? false }
+        for id in ids { Player.shared.forget(id); forget(id) }
+        if let list, playlist(list)?.songs.isEmpty == true { saved.playlists.removeAll { $0.id == list }; saved.adding.removeAll { $0.playlist == list } }
+        say(ids.count == 1 ? "Deleted \(u.tracks.first?.title ?? "")" : "Deleted \(ids.count.songs)", undo: u); changed()
+    }
+
+    private func before(_ ids: [String]) -> Undo {
+        Undo(tracks: songs(ids), here: here.intersection(ids), likes: saved.likes, playlists: saved.playlists, history: saved.history)
+    }
+
+    /// shortcut: the audio is fetched again, so without internet the songs come back with the cloud sign. Keep the files until the message is gone if that matters.
+    func putBack() {
+        guard let u = undo else { return }
+        for t in u.tracks where byID[t.id] == nil { saved.tracks.append(t) }
+        saved.likes = u.likes; saved.playlists = u.playlists; saved.history = u.history
+        index(); say("Put back"); bring(Array(u.here))
+    }
+
+    private func remember(_ p: Past) { saved.history = [p] + (saved.history ?? []) }
+    /// What one thing that was added brought, or nil when it brought nothing new or all of it is gone.
+    func past(_ id: UUID) -> Past? { saved.history?.first { $0.id == id } }
+
+    private func forget(_ id: String) {
+        Downloads.shared.cancel(id); Downloads.shared.dropPieces(id)
+        try? FileManager.default.removeItem(at: Files.audio(id))
+        try? FileManager.default.removeItem(at: Files.cover(id))
+        here.remove(id); saved.wanted.remove(id); arriving[id] = nil; triedCovers.remove(id)
+        saved.tracks.removeAll { $0.id == id }; saved.likes.removeAll { $0 == id }
+        for i in saved.playlists.indices { saved.playlists[i].songs.removeAll { $0 == id } }
+        let past = (saved.history ?? []).map { p in var p = p; p.songs.removeAll { $0 == id }; return p }
+        saved.history = past.filter { !$0.songs.isEmpty }
+        Videos.shared.delete(id)
+        index()
+    }
+
+    // MARK: Adding songs
+
+    /// Takes any text holding a YouTube, Spotify or SoundCloud link. Returns false when there is none.
+    @discardableResult
+    func add(link: String) -> Bool {
+        if let s = Spotify.link(in: link) { add(list: "spotify:" + s); return true }
+        if let s = SoundCloud.link(in: link) { add(list: "soundcloud:" + s); return true }
+        let list = YouTube.list(in: link)
+        if let v = YouTube.id(in: link) { add(videoId: v); offered = list; return true }
+        guard let list else { return false }
+        add(list: list); return true
+    }
+
+    /// Saves a whole YouTube playlist or album as a playlist. Doing it again adds the songs that are new in it.
+    func add(list: String, title: String? = nil) {
+        offered = nil
+        if let i = saved.adding.firstIndex(where: { $0.list == list }) {
+            if !finished(saved.adding[i]) { retry(saved.adding[i].id); return }
+            saved.adding.remove(at: i)
+        }
+        push(Adding(title: title, list: list))
+    }
+
+    func add(videoId v: String, title: String? = nil, artist: String? = nil) {
+        if byID["yt_" + v] != nil {
+            say("Already in your library")
+            if !here.contains("yt_" + v) { bring(["yt_" + v]) }
+            return
+        }
+        if let i = saved.adding.firstIndex(where: { $0.videoId == v }) { retry(saved.adding[i].id); return }
+        push(Adding(videoId: v, title: title, artist: artist))
+    }
+
+    func add(_ item: Item) {
+        if let v = item.videoId { add(videoId: v, title: item.title, artist: item.artist) }
+        else if let q = item.query, !saved.adding.contains(where: { $0.query == q }) { push(Adding(query: q, title: item.title, artist: item.artist)) }
+    }
+
+    private func push(_ a: Adding) { saved.adding.insert(a, at: 0); changed(); Task { await self.step() } }
+
+    func retry(_ id: UUID) {
+        guard let i = saved.adding.firstIndex(where: { $0.id == id }), saved.adding[i].problem != nil else { return }
+        saved.adding[i].problem = nil
+        if let t = saved.adding[i].trackId { bring([t]) } else if let p = saved.adding[i].playlist { bring(playlist(p)?.songs ?? []) } else { changed(); Task { await self.step() } }
+    }
+
+    func cancel(_ id: UUID) {
+        guard let a = saved.adding.first(where: { $0.id == id }) else { return }
+        saved.adding.removeAll { $0.id == id }
+        if let t = a.trackId, !here.contains(t) { forget(t) }
+        // Stops the rest of a playlist. Its songs stay listed and can be downloaded from the playlist later.
+        for t in a.playlist.flatMap({ playlist($0)?.songs }) ?? [] where !here.contains(t) { saved.wanted.remove(t); Downloads.shared.cancel(t); arriving[t] = nil }
+        changed()
+    }
+
+    func finished(_ a: Adding) -> Bool {
+        if a.list != nil { return a.playlist != nil && left(a) == 0 }
+        return a.trackId.map { here.contains($0) } ?? false
+    }
+    /// Songs of a playlist still on their way.
+    func left(_ a: Adding) -> Int { (a.playlist.flatMap { playlist($0)?.songs } ?? []).filter { saved.wanted.contains($0) }.count }
+    func clearFinished() {
+        // Decided first, removed second: reading `saved` while changing it stops the app.
+        let done = Set(saved.adding.filter(finished).map(\.id))
+        saved.adding.removeAll { done.contains($0.id) }; changed()
+    }
+
+    func status(of item: Item) -> Adding? { saved.adding.first { item.videoId != nil ? $0.videoId == item.videoId : $0.query == item.query } }
+    func owns(_ item: Item) -> Bool { item.videoId.map { byID["yt_" + $0] != nil } ?? status(of: item).map(finished) ?? false }
+
+    func has(_ a: Album) -> Bool { saved.playlists.contains { $0.source == a.list } }
+
+    /// The artists listened to most. Favorites count most, then what gets played.
+    var topArtists: [String] {
+        var score: [String: (name: String, points: Int)] = [:]
+        for t in saved.tracks where !t.artist.isEmpty {
+            score[Artists.key(t.artist), default: (t.artist, 0)].points += (isLiked(t.id) ? 4 : 1) + min(5, saved.plays[t.id, default: 0])
+        }
+        return score.values.sorted { ($0.points, $1.name) > ($1.points, $0.name) }.map { $0.name }
+    }
+
+    func copyLink(_ t: Track) {
+        UIPasteboard.general.string = t.link
+        saved.lastCopied = t.videoId   // so Add does not take it for a new one
+        say("Link copied"); changed()
+    }
+
+    /// The copied YouTube, Spotify or SoundCloud link, once. iOS asks before the first read unless the person allows it in Settings.
+    func copiedLink() async -> String? {
+        let board = UIPasteboard.general
+        // Unchanged since the last look, so there is nothing to ask iOS for.
+        guard board.changeCount != clipboard, board.hasStrings || board.hasURLs else { return nil }
+        let looksLikeLink: Bool = await withCheckedContinuation { c in
+            board.detectPatterns(for: [.probableWebURL]) { r in c.resume(returning: ((try? r.get())?.isEmpty == false)) }
+        }
+        guard looksLikeLink || board.hasURLs else { return nil }
+        let text = board.string ?? board.url?.absoluteString
+        UserDefaults.standard.set(true, forKey: "askedToPaste")
+        guard let text else { return nil }
+        clipboard = board.changeCount
+        guard let v = Spotify.link(in: text) ?? SoundCloud.link(in: text) ?? YouTube.id(in: text) ?? YouTube.list(in: text), saved.lastCopied != v else { return nil }
+        saved.lastCopied = v; changed()
+        return text
+    }
+
+    // MARK: Doing the work
+
+    func start() {
+        loop?.cancel()
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.step()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func stop() { loop?.cancel(); loop = nil; saveNow() }
+
+    /// One round: find out what new links are, then start downloads. Safe to call at any time.
+    func step() async {
+        if working { again = true; return }
+        working = true
+        let hold = UIApplication.shared.beginBackgroundTask()
+        defer { working = false; UIApplication.shared.endBackgroundTask(hold) }
+        repeat {
+            again = false
+            let new = saved.adding.filter { $0.trackId == nil && $0.playlist == nil && $0.problem == nil }
+            if (resting ?? .distantPast) > Date() { break }
+            await withTaskGroup(of: Void.self) { g in for a in new.prefix(4) { g.addTask { await self.identify(a) } } }
+            if new.count > 4, !offline { again = true }
+            await download()
+        } while again
+    }
+
+    /// Finds the title, artist and cover, and puts the song in the library.
+    private func identify(_ a: Adding) async {
+        do {
+            var v = a.videoId
+            if let l = a.list, a.single {
+                let song = l.hasPrefix("soundcloud:") ? try await SoundCloud.song(String(l.dropFirst(11))) : try await Spotify.page(String(l.dropFirst(8))).songs.first
+                guard let want = song, let got = try await YouTubeClient.shared.match(want) else { throw Trouble(text: "YouTube does not have this song.", final: true) }
+                v = got.videoId
+            } else if let l = a.list { try await unpack(a, l); changed(); return }
+            if v == nil, let q = a.query { v = try await YouTubeClient.shared.search(q).first?.videoId }
+            guard let v else { throw Trouble(text: "Nothing found on YouTube.", final: true) }
+            let item = try await YouTubeClient.shared.info(v)
+            offline = false
+            guard let i = saved.adding.firstIndex(where: { $0.id == a.id }) else { return }
+            let id = "yt_" + v
+            if byID[id] == nil {
+                insert(Track(id: id, title: item.title, artist: item.artist, duration: item.duration ?? 0, size: 0,
+                             videoId: v, added: Date().timeIntervalSince1970, art: item.art))
+                remember(Past(id: a.id, title: item.title, songs: [id], list: false, added: Date().timeIntervalSince1970))
+                Task { await self.fetchCover(id, item) }
+            }
+            saved.adding[i].videoId = v; saved.adding[i].trackId = id; saved.adding[i].list = nil
+            saved.adding[i].title = item.title; saved.adding[i].artist = item.artist
+            if !here.contains(id) { saved.wanted.insert(id) }
+        } catch let t as Trouble {
+            if t.offline { offline = true; return }
+            if t.busy { rest(); return }
+            let n = (failures[a.id.uuidString]?.count ?? 0) + 1
+            failures[a.id.uuidString] = (n, .now)
+            if t.final || n >= 4 { failures[a.id.uuidString] = nil; if let i = saved.adding.firstIndex(where: { $0.id == a.id }) { saved.adding[i].problem = t.text } }
+        } catch {}
+        changed()
+    }
+
+    /// Turns a YouTube playlist into one here. Its list already has every name and length, so no song needs a question of its own.
+    private func unpack(_ a: Adding, _ l: String) async throws {
+        var lost: [String] = []
+        let got: YouTubeClient.List
+        if l.hasPrefix("spotify:") { (got, lost) = try await translate(a, String(l.dropFirst(8))) } else { got = try await YouTubeClient.shared.list(l) }
+        offline = false
+        guard let i = saved.adding.firstIndex(where: { $0.id == a.id }) else { return }
+        let now = Date().timeIntervalSince1970
+        var ids: [String] = [], fresh: [String] = []
+        for (n, item) in got.items.enumerated() {
+            guard let v = item.videoId else { continue }
+            ids.append("yt_" + v)
+            // A little apart in time, so "newest first" keeps the playlist's own order.
+            if byID["yt_" + v] == nil { fresh.append("yt_" + v); insert(Track(id: "yt_" + v, title: item.title, artist: item.artist, duration: item.duration ?? 0, size: 0, videoId: v, added: now - Double(n) / 1000, art: item.art)) }
+        }
+        if let p = saved.playlists.firstIndex(where: { $0.source == l }) {
+            let have = Set(saved.playlists[p].songs)
+            saved.playlists[p].songs += ids.filter { !have.contains($0) }
+            saved.adding[i].playlist = saved.playlists[p].id
+        } else {
+            let p = Playlist(name: got.title, songs: ids, art: Art.make(), source: l)
+            saved.playlists.insert(p, at: 0); saved.adding[i].playlist = p.id
+            if p.isAlbum, let first = got.items.first { Task { await self.albumCover(p.id, first) } }
+        }
+        if !fresh.isEmpty { remember(Past(id: a.id, title: got.title, songs: fresh, list: true, added: now, playlist: saved.adding[i].playlist)) }
+        saved.adding[i].title = got.title; saved.adding[i].missing = lost.isEmpty ? nil : lost
+        for id in ids where !here.contains(id) { saved.wanted.insert(id); failures[id] = nil }
+    }
+
+    /// An album shows its real cover. Without one it keeps the drawn one.
+    private func albumCover(_ id: UUID, _ song: Item) async {
+        let name = "photo-\(UUID().uuidString).jpg"
+        guard let d = await YouTubeClient.shared.cover(song), (try? d.write(to: Files.photo(name), options: .atomic)) != nil,
+              let i = saved.playlists.firstIndex(where: { $0.id == id }) else { return }
+        saved.playlists[i].art?.photo = name; changed()
+    }
+
+    /// Finds every song of a Spotify list on YouTube, four at a time, keeping the order.
+    private func translate(_ a: Adding, _ link: String) async throws -> (YouTubeClient.List, [String]) {
+        let page = try await Spotify.page(link), all = page.songs
+        if let i = saved.adding.firstIndex(where: { $0.id == a.id }) { saved.adding[i].title = page.title; saved.adding[i].cut = all.count >= Spotify.most ? true : nil }
+        var got = [Item?](repeating: nil, count: all.count), done = 0
+        defer { finding[a.id] = nil }
+        finding[a.id] = (0, all.count)
+        try await withThrowingTaskGroup(of: (Int, Item?).self) { g in
+            var next = 0
+            func more() { if next < all.count { let n = next; next += 1; g.addTask { (n, try await YouTubeClient.shared.match(all[n])) } } }
+            for _ in 0..<4 { more() }
+            while let (n, item) = try await g.next() {
+                guard saved.adding.contains(where: { $0.id == a.id }) else { throw CancellationError() }
+                got[n] = item; done += 1; finding[a.id] = (done, all.count); more()
+            }
+        }
+        var used = Set<String>()
+        let items = got.compactMap { $0 }.filter { used.insert($0.id).inserted }
+        guard !items.isEmpty else { throw Trouble(text: "YouTube has none of these songs.", final: true) }
+        return (YouTubeClient.List(title: page.title, items: items), zip(all, got).filter { $0.1 == nil }.map { "\($0.0.artist) - \($0.0.title)" })
+    }
+
+    /// Starts waiting downloads, a few at a time. Each one that ends starts the next, also in the background.
+    private func download() async {
+        let running = await Downloads.shared.running()
+        for id in running where arriving[id] == nil && urgent[id] == nil && saved.wanted.contains(id) { arriving[id] = 0 }
+        let waiting = saved.tracks.filter {
+            saved.wanted.contains($0.id) && !here.contains($0.id) && arriving[$0.id] == nil && urgent[$0.id] == nil && (failures[$0.id]?.next ?? .distantPast) <= Date()
+        }.sorted { $0.added > $1.added }
+        await withTaskGroup(of: Void.self) { g in
+            if (resting ?? .distantPast) > Date() { return }
+            // A long playlist hands iOS more songs at once, so it carries on well after Keeps goes to the background.
+            let room = max(0, (waiting.count > 10 ? 20 : 5) - arriving.count)
+            if !offline, min(room, waiting.count) > 5 { again = true }
+            for t in waiting.prefix(min(5, room)) {
+                guard let v = t.videoId else { saved.wanted.remove(t.id); continue }
+                arriving[t.id] = 0
+                g.addTask { await self.begin(t.id, v) }
+            }
+        }
+        if coverTask == nil { coverTask = Task { await self.fetchCovers(); self.coverTask = nil } }
+    }
+
+    private func begin(_ id: String, _ v: String) async {
+        do {
+            let s = try await YouTubeClient.shared.stream(v)
+            offline = false
+            guard saved.wanted.contains(id), urgent[id] == nil, !here.contains(id) else { if urgent[id] == nil { arriving[id] = nil }; return }
+            Downloads.shared.start(id, s)
+        } catch is CancellationError { arriving[id] = nil } catch {
+            guard urgent[id] == nil else { return }
+            arrived(id, error as? Trouble ?? Trouble(text: "Something went wrong. Keeps tries again."))
+        }
+    }
+
+    /// Missing covers, four at a time, beside the downloads.
+    private func fetchCovers() async {
+        let missing = newest.filter { $0.videoId != nil && !triedCovers.contains($0.id) && !FileManager.default.fileExists(atPath: Files.cover($0.id).path) }
+        for from in stride(from: 0, to: missing.count, by: 4) {
+            if offline { return }
+            await withTaskGroup(of: Void.self) { g in
+                for t in missing[from..<min(from + 4, missing.count)] { g.addTask { await self.fetchCover(t.id, Item(videoId: t.videoId, title: t.title, artist: t.artist, art: t.art)) } }
+            }
+        }
+    }
+
+    private(set) var coverRound = 0
+    @ObservationIgnored private var triedCovers = Set<String>()
+    private func fetchCover(_ id: String, _ item: Item) async {
+        guard !offline, triedCovers.insert(id).inserted, let d = await YouTubeClient.shared.cover(item), byID[id] != nil else { return }
+        try? d.write(to: Files.cover(id), options: .atomic)
+        coverRound += 1
+    }
+
+    // MARK: Saving
+
+    func say(_ text: String, undo u: Undo? = nil) {
+        toast = text; undo = u; toastTask?.cancel()
+        toastTask = Task { try? await Task.sleep(for: .seconds(u == nil ? 2 : 5)); if !Task.isCancelled { self.toast = nil; self.undo = nil } }
+    }
+
+    private func changed() {
+        saveTask?.cancel()
+        saveTask = Task { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { self.saveNow() } }
+    }
+
+    func saveNow() {
+        if let d = try? JSONEncoder().encode(saved) { try? d.write(to: Files.state, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+}

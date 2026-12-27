@@ -1,0 +1,48 @@
+name: Keeps
+options:
+  deploymentTarget: { iOS: "18.0" }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.3"
+    CURRENT_PROJECT_VERSION: "5"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  Keeps:
+    type: application
+    platform: iOS
+    sources: [Keeps]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keeps.personal
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+    info:
+      path: Keeps/Info.plist
+      properties:
+        CFBundleDisplayName: Keeps
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        UIAppFonts: [Aeonik-Regular.ttf, Aeonik-Medium.ttf, Aeonik-Bold.ttf]
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: app.keeps.personal
+            CFBundleURLSchemes: [keeps]
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: Keeps }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keeps.personal.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Keeps:
+    build: { targets: { Keeps: all, UITests: [test] } }
+    test: { targets: [UITests] }

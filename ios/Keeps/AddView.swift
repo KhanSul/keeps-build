@@ -1,0 +1,151 @@
+import SwiftUI
+
+/// Opens already working: a copied link starts saving without another tap.
+struct AddView: View {
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var found: [Item] = []
+    @State private var searching = false
+    @State private var note: String?
+    @AppStorage("askedToPaste") private var asked = false
+    @AppStorage("pasteTipDone") private var tipDone = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("Add songs").font(.keeps(28, .bold)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Done") { dismiss() }.font(.keeps(17, .medium)).frame(minHeight: 44)
+                }.padding(.horizontal, 20).padding(.top, 18)
+                HStack(spacing: 10) {
+                    Glyph("search", 18).foregroundStyle(Color.soft)
+                    TextField("Paste a link or search by name", text: $text).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
+                        .onSubmit { Task { await search() } }
+                        .onChange(of: text) { old, t in if t.count > old.count + 3, library.add(link: t) { text = "" } }
+                    if searching { ProgressView() }
+                }.padding(.horizontal, 14).frame(height: 48).background(Color.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).padding(20)
+                if library.offline, library.saved.adding.contains(where: { !library.finished($0) }) { Text("No internet. These save by themselves when you are back online.").foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.bottom, 8) }
+                if let r = library.resting, r > Date() { Text("YouTube asked for a pause. The rest continues by itself.").foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.bottom, 8) }
+                if let list = library.offered {
+                    card("That song is in a playlist.", "Save the whole playlist") { library.add(list: list) }
+                }
+                if asked, !tipDone {
+                    card("Tired of the paste question? In Settings, open Paste from Other Apps and choose Allow. It never asks again.", "Open Settings", close: { tipDone = true }) {
+                        tipDone = true
+                        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                    }
+                }
+                if let note { Text(note).foregroundStyle(Color.soft).padding(.horizontal, 20) }
+                if !found.isEmpty { Heading("Results"); ForEach(found) { ItemRow(item: $0) } }
+                ForEach(library.saved.adding) { AddingRow(adding: $0) }
+                let now = Set(library.saved.adding.map(\.id)), past = (library.saved.history ?? []).filter { !now.contains($0.id) }
+                if !past.isEmpty { Heading("History"); LazyVStack(spacing: 0) { ForEach(past) { PastRow(past: $0) } } }
+            }.padding(.bottom, 24)
+        }
+        .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).presentationDetents([.medium, .large]).presentationBackground(Color.ground)
+        .task {
+            if let l = await library.copiedLink() { library.add(link: l) }
+            else if library.saved.adding.isEmpty, library.tracks.isEmpty { note = "Copy a link to a song or a playlist from YouTube or Spotify, or a song from SoundCloud. It is saved as soon as you open this." }
+        }
+    }
+
+    private func card(_ words: String, _ button: String, close: (() -> Void)? = nil, act: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                Text(words).font(.keeps(15)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let close { Button(action: close) { Glyph("x", 14).foregroundStyle(Color.soft).frame(width: 32, height: 32).contentShape(Rectangle()) }.accessibilityLabel("Dismiss") }
+            }
+            Button(button, action: act).buttonStyle(Pill(strong: true))
+        }.padding(16).background(Color.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20).padding(.bottom, 12)
+    }
+
+    private func search() async {
+        let q = text.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        if library.add(link: q) { text = ""; return }
+        searching = true; note = nil; defer { searching = false }
+        do {
+            found = try await YouTubeClient.shared.search(q)
+            if found.isEmpty { note = "Nothing found. Try the artist and the title." }
+        } catch { note = error.localizedDescription }
+    }
+}
+
+/// One song or list saved earlier.
+struct PastRow: View {
+    @Environment(Library.self) private var library
+    let past: Past
+    var body: some View {
+        HStack(spacing: 13) {
+            Group { if past.list, let art = past.playlist.flatMap({ library.playlist($0)?.art }) { ArtCover(art: art, radius: 8, side: 60) } else { Cover(id: past.songs.first, radius: 8) } }.frame(width: 60, height: 60)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(past.title).font(.keeps(16, .medium)).lineLimit(1)
+                Text((past.list ? past.songs.count.songs + ", " : "") + Date(timeIntervalSince1970: past.added).formatted(.relative(presentation: .named))).font(.keeps(14)).foregroundStyle(Color.soft)
+            }
+            Spacer(minLength: 0)
+            EraseButton(past: past)
+        }.padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 8).accessibilityElement(children: .contain).accessibilityIdentifier("past")
+    }
+}
+
+/// Deletes everything one link brought, after asking.
+struct EraseButton: View {
+    @Environment(Library.self) private var library
+    let past: Past
+    @State private var asking = false
+    var body: some View {
+        let rest = past.songs.filter { !library.isLiked($0) }, what = past.songs.count == 1 ? "song" : past.songs.count.songs
+        Button { asking = true } label: { Icon(name: "bin", size: 18) }.accessibilityLabel("Delete \(past.title)")
+            .confirmationDialog("Delete \(past.title) from your library?", isPresented: $asking, titleVisibility: .visible) {
+                Button("Delete \(what)", role: .destructive) { library.delete(past.songs, with: past.playlist) }
+                if !rest.isEmpty, rest.count < past.songs.count { Button("Delete \(rest.count), keep favorites", role: .destructive) { library.delete(rest, with: past.playlist) } }
+            }
+    }
+}
+
+struct AddingRow: View {
+    @Environment(Library.self) private var library
+    let adding: Adding
+    var body: some View {
+        let done = library.finished(adding), list = adding.playlist.flatMap { library.playlist($0) }
+        let total = list?.songs.count ?? 0, left = library.left(adding)
+        let progress: Double? = list == nil && adding.trackId == nil ? library.finding[adding.id].map { Double($0.done) / Double(max(1, $0.of)) } : list == nil ? adding.trackId.flatMap { library.arriving[$0] } : Double(total - left) / Double(max(1, total))
+        let single = adding.single
+        let words = adding.problem ?? (single ? songWords(done, progress) : listWords(list, total, left))
+        HStack(spacing: 13) {
+            Group { if let list { ArtCover(art: list.art, radius: 8, side: 60) } else if let t = adding.trackId { Cover(id: t, radius: 8) } else { WebCover(url: adding.videoId.map { "https://i.ytimg.com/vi/\($0)/mqdefault.jpg" }) } }.frame(width: 60, height: 60)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(adding.title ?? (single ? "Copied link" : "Copied playlist")).font(.keeps(16, .medium)).lineLimit(2)
+                Text(words).font(.keeps(14)).foregroundStyle(Color.soft)
+                if !done, adding.problem == nil { ProgressView(value: min(1, max(0, progress ?? 0))).tint(Color.ink) }
+            }
+            Spacer(minLength: 0)
+            if done, let p = library.past(adding.id) { EraseButton(past: p) }
+            if done, let t = adding.trackId { HeartButton(song: t).frame(width: 46, height: 46) }
+            else if adding.problem != nil { Button { library.retry(adding.id) } label: { Icon(name: "refresh", size: 18) }.accessibilityLabel("Try again") }
+            if !done { Button { library.cancel(adding.id) } label: { Icon(name: "x", size: 17) }.accessibilityLabel("Cancel") }
+        }.padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 8).accessibilityElement(children: .contain).accessibilityIdentifier("adding")
+    }
+
+    private func songWords(_ done: Bool, _ progress: Double?) -> String {
+        if done { return "Saved" }
+        if adding.trackId == nil { return "Getting the name and cover" }
+        guard let progress else { return "Waiting its turn" }
+        return progress > 0 ? "Saving, \(Int(progress * 100))%" : "Starting"
+    }
+
+    private func listWords(_ list: Playlist?, _ total: Int, _ left: Int) -> String {
+        guard let list else { return library.finding[adding.id].map { "Finding the songs on YouTube, \($0.done) of \($0.of)" } ?? "Reading the playlist" }
+        if left > 0 { return "\(total - left) of \(total.songs) saved" }
+        let lost = list.songs.filter { !library.isHere($0) }.count
+        if adding.cut == true {
+            let more = "Spotify only shows the first \(Spotify.most) songs of a playlist. For the rest, put them in a second playlist."
+            return "Saved, \(total.songs). " + (adding.missing.map { "Not on YouTube: " + $0.joined(separator: "; ") + ". " } ?? "") + more
+        }
+        if let m = adding.missing { return "Saved, \(total.songs). Not on YouTube: " + m.joined(separator: "; ") }
+        return lost > 0 ? "Saved, but \(lost.songs) could not be downloaded" : "Saved, \(total.songs)"
+    }
+}

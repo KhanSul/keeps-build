@@ -1,0 +1,40 @@
+# The same work as .github/workflows, on Codemagic's Mac. Started by hand, so no free minutes are spent by accident.
+definitions:
+  scripts:
+    - &project
+      name: Project
+      script: |
+        brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+        cd ios && xcodegen generate
+workflows:
+  app:
+    name: Keeps app
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment: { xcode: latest }
+    scripts:
+      - name: Checks
+        script: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json
+      - name: Compile
+        script: |
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift > log 2>&1 && R=0 || R=1
+          grep -E "error:|warning: (var|imm|unre)" log | sort -u || true
+          exit $R
+      - *project
+      - name: Build for iPhone
+        script: |
+          xcodebuild -project ios/Keeps.xcodeproj -scheme Keeps -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | grep -E 'error:|BUILD|\*\*' || true
+          mkdir -p out/Payload && cp -R dd/Build/Products/Release-iphoneos/Keeps.app out/Payload/
+          cd out && zip -qry Keeps.ipa Payload
+    artifacts: [out/Keeps.ipa]
+  test:
+    name: Keeps tests
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment: { xcode: latest }
+    scripts:
+      - *project
+      - name: Test on a simulated iPhone
+        script: bash ios/UITests/run.sh
+    artifacts: [shots/*.png, test.log]

@@ -1,0 +1,243 @@
+import SwiftUI
+import UIKit
+
+extension Color {
+    private static func pair(_ light: UInt32, _ dark: UInt32, sheet: UInt32? = nil) -> Color {
+        func c(_ v: UInt32) -> UIColor { UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
+        return Color(uiColor: UIColor { $0.userInterfaceStyle != .dark ? c(light) : $0.userInterfaceLevel == .elevated ? c(sheet ?? dark) : c(dark) })
+    }
+    static let ground = pair(0xFFFFFF, 0x000000, sheet: 0x1C1C1E)   // in the dark, sheets are lighter than the page below
+    /// See-through, so it sits well on any page color.
+    static let raised = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.11) : UIColor(red: 0.1, green: 0.1, blue: 0.3, alpha: 0.055) })
+    static let popup = pair(0xFFFFFF, 0x1C1C1E)
+    static let line = pair(0xE3E3E8, 0x2C2C2E, sheet: 0x3A3A3C)
+    static let ink = pair(0x000000, 0xFFFFFF)
+    static let soft = pair(0x5E5E63, 0xA6A6AC)
+    static let heart = pair(0xFF2D55, 0xFF2D55)
+}
+
+/// Aeonik everywhere. It has no Cyrillic letters, so those come from the iPhone's own font in the same weight.
+extension UIFont {
+    enum Heft: String { case regular = "Aeonik-Regular", medium = "Aeonik-Medium", bold = "Aeonik-Bold" }
+    static func keeps(_ size: CGFloat, _ heft: Heft = .regular) -> UIFont {
+        let system = UIFont.systemFont(ofSize: size, weight: heft == .regular ? .regular : heft == .medium ? .medium : .bold)
+        guard let f = UIFont(name: heft.rawValue, size: size) else { return system }
+        // Figures of equal width, so running times do not jitter.
+        let even: [[UIFontDescriptor.FeatureKey: Int]] = [[.type: kNumberSpacingType, .selector: kMonospacedNumbersSelector]]
+        return UIFont(descriptor: f.fontDescriptor.addingAttributes([.cascadeList: [system.fontDescriptor], .featureSettings: even]), size: size)
+    }
+}
+
+extension Font {
+    static func keeps(_ size: CGFloat, _ heft: UIFont.Heft = .regular) -> Font { Font(UIFont.keeps(size, heft)) }
+}
+
+@MainActor
+enum Covers {
+    private static let cache = NSCache<NSString, UIImage>()
+    private static var tints: [String: Tint] = [:]
+    static func tint(_ id: String) -> Tint? {
+        if let t = tints[id] { return t }
+        guard let i = image(id), let t = Tint(i) else { return nil }
+        tints[id] = t; return t
+    }
+    static func image(_ id: String) -> UIImage? {
+        if let i = cache.object(forKey: id as NSString) { return i }
+        guard let i = UIImage(contentsOfFile: Files.cover(id).path) else { return nil }
+        cache.setObject(i, forKey: id as NSString)
+        return i
+    }
+}
+
+struct Cover: View {
+    @Environment(Library.self) private var library
+    let id: String?
+    var radius: CGFloat = 6
+    var body: some View {
+        let _ = library.coverRound
+        Color.raised.aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let id, let i = Covers.image(id) { Image(uiImage: i).resizable().scaledToFill() }
+                else { GeometryReader { g in Glyph("volume-2", g.size.width * 0.34).foregroundStyle(Color.soft).frame(width: g.size.width, height: g.size.height) } }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+struct WebCover: View {
+    let url: String?
+    var radius: CGFloat = 6
+    var body: some View {
+        Color.raised.aspectRatio(1, contentMode: .fit)
+            .overlay { AsyncImage(url: url.flatMap(URL.init)) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)).accessibilityHidden(true)
+    }
+}
+
+/// An icon from Teenyicons. They are drawn on a 15 point grid; `fill` picks the solid drawing.
+struct Glyph: View {
+    let name: String, size: CGFloat
+    init(_ name: String, _ size: CGFloat = 20, fill: Bool = false) { self.name = "i." + name + (fill ? ".fill" : ""); self.size = size }
+    var body: some View { Image(name).resizable().scaledToFit().frame(width: size, height: size) }
+}
+
+/// A glyph with a full-size touch target.
+struct Icon: View {
+    let name: String
+    var size: CGFloat = 20
+    var fill = false
+    var body: some View { Glyph(name, size, fill: fill).frame(width: 44, height: 44).contentShape(Rectangle()) }
+}
+
+struct Pill: ButtonStyle {
+    var strong = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.keeps(16, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.horizontal, 18).frame(minHeight: 46)
+            .foregroundStyle(strong ? Color.ground : Color.ink)
+            .background(strong ? Color.ink : Color.raised, in: Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+struct Heading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.keeps(21, .bold)).foregroundStyle(Color.ink)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 30).padding(.bottom, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct Ring: View {
+    let value: Double
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.line, lineWidth: 2)
+            Circle().trim(from: 0, to: max(0.06, min(1, value))).stroke(Color.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+        }.frame(width: 14, height: 14).animation(.linear(duration: 0.2), value: value)
+    }
+}
+
+extension View {
+    /// The see-through material of floating bars: Liquid Glass where the iPhone has it.
+    @ViewBuilder func floating(_ radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(iOS 26, *) { glassEffect(.regular, in: shape) }
+        else { background(.regularMaterial, in: shape).overlay { shape.stroke(Color.line, lineWidth: 0.5) }.shadow(color: .black.opacity(0.12), radius: 14, y: 5) }
+    }
+}
+
+/// The search bar at the top of a page.
+struct SearchField: View {
+    let prompt: String
+    @Binding var text: String
+    var busy = false
+    var search: () -> Void = {}
+    var body: some View {
+        HStack(spacing: 10) {
+            Glyph("search", 17).foregroundStyle(Color.soft)
+            TextField(prompt, text: $text).autocorrectionDisabled().submitLabel(.search).onSubmit(search)
+            if busy { ProgressView() }
+            else if !text.isEmpty { Button { text = "" } label: { Glyph("x-circle", 17, fill: true).foregroundStyle(Color.soft).frame(width: 34, height: 44).contentShape(Rectangle()) }.accessibilityLabel("Clear") }
+        }.padding(.horizontal, 14).font(.keeps(16)).frame(height: 44).background(Color.raised, in: RoundedRectangle(cornerRadius: 13, style: .continuous)).padding(.horizontal, 20).padding(.top, 8)
+    }
+}
+
+/// A finger moving left over a row. UIKit, because a SwiftUI drag here would stop the page from scrolling.
+struct SwipeLeft: UIGestureRecognizerRepresentable {
+    let on: Bool
+    let moved: (CGFloat) -> Void
+    let ended: (CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Rules { Rules() }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer(); g.delegate = context.coordinator; g.maximumNumberOfTouches = 1; return g
+    }
+    func updateUIGestureRecognizer(_ g: UIPanGestureRecognizer, context: Context) { g.isEnabled = on }
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        let x = min(0, g.translation(in: g.view).x)
+        switch g.state {
+        case .changed: moved(x)
+        case .ended: ended(x)
+        case .cancelled, .failed: ended(0)
+        default: break
+        }
+    }
+
+    final class Rules: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let v = (g as? UIPanGestureRecognizer)?.velocity(in: g.view) else { return false }
+            return v.x < 0 && abs(v.x) > abs(v.y) * 1.5
+        }
+        /// The page waits until this is known not to be a swipe, which is at once for a finger moving up or down.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+    }
+}
+
+struct SongRow: View {
+    @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
+    let track: Track
+    /// Takes the song out of the list it is shown in. Without it, a swipe deletes the song.
+    var remove: (() -> Void)?
+    var place = "playlist"
+    var swipes = true
+    let play: () -> Void
+    @State private var x: CGFloat = 0
+    private static let far: CGFloat = 110
+
+    var body: some View {
+        row.background(x < 0 ? Color.ground : .clear).offset(x: x)
+            .background {
+                if x < 0 {
+                    HStack(spacing: 8) { Glyph("bin", 18); Text(remove == nil ? "Delete" : "Remove").font(.keeps(15, .medium)) }
+                        .foregroundStyle(.white).opacity(x < -Self.far ? 1 : 0.6).padding(.trailing, 20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing).background(Color.heart)
+                }
+            }
+            .gesture(SwipeLeft(on: swipes, moved: { x = $0 }, ended: { end in
+                if end < -Self.far { x = 0; if let remove { remove() } else { library.delete([track.id]) } }
+                else { withAnimation(.snappy) { x = 0 } }
+            }))
+    }
+
+    private var row: some View {
+        let current = player.current == track.id
+        return HStack(spacing: 0) {
+            Button(action: play) {
+                HStack(spacing: 13) {
+                    Cover(id: track.id).frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title).font(.keeps(16, current ? .bold : .medium)).lineLimit(1).foregroundStyle(Color.ink)
+                        HStack(spacing: 6) {
+                            if let p = library.arriving[track.id] { Ring(value: p).accessibilityElement().accessibilityLabel("Downloading") }
+                            else if !library.isHere(track.id) { Glyph("cloud", 15).accessibilityElement().accessibilityLabel("Not downloaded") }
+                            else if current { Glyph("volume-2", 13, fill: true).accessibilityElement().accessibilityLabel("Playing") }
+                            Text(track.artist).font(.keeps(14)).lineLimit(1)
+                        }.foregroundStyle(Color.soft)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .contextMenu { menu }   // only here: on the whole row it would take the hold away from the heart
+            HeartButton(song: track.id).frame(width: 44, height: 52)
+            Menu { menu } label: { Icon(name: "more-horizontal", size: 18).foregroundStyle(Color.soft) }.accessibilityLabel("More").accessibilityIdentifier("more \(track.title)")
+        }
+        .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 5)
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button("Play next", image: ImageResource(name: "i.next", bundle: .main)) { player.playNext(track.id) }
+        Button("Add to playlist", image: ImageResource(name: "i.folder-plus", bundle: .main)) { Picker.shared.openInMiddle(track.id) }
+        if library.isHere(track.id) { Button("Remove download", image: ImageResource(name: "i.minus-circle", bundle: .main)) { library.offload([track.id]) } }
+        else { Button("Download", image: ImageResource(name: "i.download", bundle: .main)) { library.bring([track.id]) } }
+        Button("Copy YouTube link", image: ImageResource(name: "i.link", bundle: .main)) { library.copyLink(track) }
+        Button(Videos.shared.here.contains(track.id) ? "Watch video" : "Save and watch video", image: ImageResource(name: "i.tv", bundle: .main)) { Videos.shared.open = track.id }
+        if let remove { Button("Remove from \(place)", image: ImageResource(name: "i.minus-circle", bundle: .main), action: remove) }
+        Button("Delete from library", image: ImageResource(name: "i.bin", bundle: .main), role: .destructive) { library.delete([track.id]) }
+    }
+}

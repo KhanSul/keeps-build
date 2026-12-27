@@ -1,0 +1,333 @@
+import XCTest
+
+/// Drives the real app. YouTube is replaced by stub.py, which behaves the same way, including refusing some sessions.
+final class KeepsTests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUp() { continueAfterFailure = true }
+
+    /// keepsong003 is left out, so the copied-link test has something new to save.
+    func launch(look: String, songs: [Int] = [1, 2, 4, 5, 6, 7, 8]) {
+        app = XCUIApplication()
+        app.launchEnvironment = ["KEEPS_YT": "http://localhost:8799", "KEEPS_SONGS": songs.map { "keepsong00\($0)" }.joined(separator: ","),
+                                 "KEEPS_LOOK": look, "KEEPS_LISTS": "Night drive,Melancholia,Gym,Kitchen,Slow mornings,Old favorites,Rain,Sunday"]
+        app.launch()
+    }
+
+    override func tearDown() { shot("end-" + name.filter(\.isLetter)) }
+
+    func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+    func tab(_ n: String) { app.tabBars.buttons[n].firstMatch.tap(); sleep(1) }
+    func any(_ text: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch }
+    var heart: XCUIElement { app.buttons.matching(identifier: "heart").allElementsBoundByIndex.last { $0.isHittable && $0.frame.midY > 120 && $0.frame.midY < 620 }! }
+
+    /// Every song arrives, although some sessions are refused, one download is cut off once and one is slow.
+    func waitForSongs() {
+        tab("Library")
+        let all = app.staticTexts.matching(NSPredicate(format: "label MATCHES '([789]|10) songs'")).firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 60), "all songs download by themselves")
+    }
+
+    /// Runs first, on an empty library: a copied playlist link brings all its songs, in order, as a playlist.
+    func testAWholePlaylist() {
+        launch(look: "1", songs: []); sleep(2)
+        UIPasteboard.general.string = "https://youtube.com/playlist?list=PLroadsongs&si=abc"
+        app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        XCTAssertTrue(app.staticTexts["Road songs"].waitForExistence(timeout: 15)); shot("25-playlist-arriving")
+        XCTAssertTrue(app.staticTexts["Saved, 7 songs"].waitForExistence(timeout: 60), "all pages arrive"); shot("26-playlist-saved")
+        app.buttons["Done"].tap(); sleep(1); tab("Library")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Road songs'")).firstMatch.tap(); sleep(2); shot("27-road-songs")
+
+        // From the last song, the player still offers the whole list, and any of it can be chosen.
+        let last = app.staticTexts["Undertow"].firstMatch
+        for _ in 0..<5 where !(last.exists && last.isHittable && last.frame.maxY < 640) { app.swipeUp(velocity: .slow); sleep(1) }
+        last.tap(); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1)
+        app.buttons["mini"].firstMatch.tap(); sleep(2); shot("28-player-last-song")
+        let page = app.scrollViews["player"]
+        XCTAssertTrue(page.staticTexts["Up next, from the start"].exists)
+        page.swipeUp(); sleep(1); shot("29-up-next")
+        let pick = page.staticTexts["Small Hours"].firstMatch
+        XCTAssertTrue(pick.exists); pick.tap(); sleep(2)
+        page.swipeDown(); page.swipeDown(); sleep(1); shot("30-chosen-song")
+        if app.buttons["Close player"].exists, app.buttons["Close player"].isHittable { app.buttons["Close player"].tap(); sleep(1) }
+        XCTAssertTrue(app.buttons["mini"].firstMatch.staticTexts["Small Hours"].exists || app.buttons["mini"].firstMatch.label.contains("Small Hours"), "the chosen song plays")
+    }
+
+    func testListening() {
+        launch(look: "1"); waitForSongs(); tab("Home")
+        shot("01-home-light")
+
+        // Tap: favorite, and nothing opens.
+        app.swipeUp(); sleep(1)
+        let h = heart, p = h.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), was = h.value as? String
+        p.tap(); sleep(1)
+        XCTAssertNotEqual(h.value as? String, was)
+        XCTAssertFalse(app.staticTexts["Add to playlist"].exists)
+
+        // Hold and let go in place: the list stays for ordinary taps.
+        p.press(forDuration: 0.7)
+        XCTAssertTrue(app.staticTexts["Add to playlist"].waitForExistence(timeout: 3))
+        let row = app.otherElements["picker"].buttons["Melancholia"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 2)); sleep(1); shot("02-picker-light")
+        let target = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.1)).tap(); sleep(3)
+
+        // The real thing: one touch, hold, slide, release.
+        p.press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(any("Melancholia").waitForExistence(timeout: 3), "one press adds to the playlist")
+        XCTAssertFalse(app.staticTexts["Add to playlist"].exists); sleep(3)
+        p.press(forDuration: 0.5, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.95)), withVelocity: .fast, thenHoldForDuration: 0.1)
+        XCTAssertFalse(app.staticTexts["Add to playlist"].waitForExistence(timeout: 1), "letting go elsewhere changes nothing")
+
+        // Remove a download: the song stays, with the cloud. Tapping it fetches it again and plays.
+        let more = app.buttons["more Harbour Lights"].firstMatch
+        for _ in 0..<4 where !(more.exists && more.isHittable && more.frame.maxY < 640) { app.swipeUp(velocity: .slow); sleep(1) }
+        let y = more.frame.midY; more.tap(); sleep(1); shot("03-menu-light")
+        app.buttons["Remove download"].firstMatch.tap(); sleep(1)
+        XCTAssertTrue(any("Not downloaded").waitForExistence(timeout: 3)); shot("04-not-downloaded-light")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: y)).tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 20), "plays after downloading again")
+        XCTAssertFalse(any("Not downloaded").exists)
+
+        app.buttons["mini"].firstMatch.tap(); sleep(2); shot("05-player-light")
+        let clock = app.sliders["Position"].value as? String; sleep(3)
+        XCTAssertNotEqual(clock, app.sliders["Position"].value as? String, "time moves on")
+        heart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.6); sleep(1)
+        XCTAssertTrue(app.staticTexts["Add to playlist"].exists, "the list shows above the player")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.1)).tap(); sleep(1)
+        app.buttons["Next"].tap(); sleep(2)
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 20))
+        app.buttons["Close player"].tap(); sleep(1)
+
+        // Everything survives a restart.
+        app.terminate(); launch(look: "2")
+        XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 10)); sleep(3); shot("06-home-dark")
+        tab("Library"); shot("07-library-dark")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Melancholia' AND label CONTAINS '1 song'")).firstMatch.exists)
+        app.swipeUp(); sleep(1); shot("08-songs-dark")
+        app.buttons["mini"].firstMatch.tap(); sleep(2); shot("09-player-dark")
+        app.buttons["Close player"].tap(); sleep(1)
+        tab("Discover"); XCTAssertTrue(app.staticTexts["Popular right now"].waitForExistence(timeout: 20) || any("Because you like").exists); sleep(1); shot("10-discover-dark")
+    }
+
+    func testCoversAndProfile() {
+        launch(look: "1"); waitForSongs(); shot("11-library-light")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night drive'")).firstMatch.tap(); sleep(2); shot("12-playlist-light")
+        app.buttons["Edit cover"].firstMatch.tap(); sleep(2); shot("13-editor-light")
+        app.buttons["New one"].tap(); sleep(1); shot("14-editor-new-light")
+        app.buttons["Purple"].firstMatch.tap(); sleep(1)
+        XCTAssertTrue(app.buttons["Purple"].isSelected); shot("31-editor-purple")
+        app.buttons["Dream"].tap(); sleep(1)
+        XCTAssertTrue(app.buttons["Dream"].isSelected)
+        app.buttons["Beams"].firstMatch.swipeLeft(); sleep(1); app.buttons["Petals"].firstMatch.tap(); sleep(1)
+        app.sliders["Darkness"].adjust(toNormalizedSliderPosition: 0.8); sleep(1)
+        app.buttons["Fine-tune"].firstMatch.tap(); sleep(1); shot("32-editor-fine-tune")
+        app.scrollViews.containing(.slider, identifier: "Darkness").firstMatch.swipeUp(); sleep(1)
+        app.buttons["Icon moon"].tap(); sleep(1); shot("15-editor-edited-light")
+        XCTAssertTrue(any("Cover, Petals").exists)
+        app.buttons["Done"].tap(); sleep(2); shot("16-playlist-edited-light")
+        app.buttons["Back"].tap(); sleep(1)
+
+        // A new playlist has its own cover at once.
+        app.buttons["New playlist"].firstMatch.tap()
+        sleep(1); shot("33-new-playlist-sheet")
+        let artist = app.buttons["Ines Okafor, 2 songs"].firstMatch
+        XCTAssertTrue(artist.exists, "artists with several songs are suggested"); artist.tap(); sleep(2)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ines Okafor' AND label CONTAINS '2 songs'")).firstMatch.exists)
+        app.buttons["New playlist"].firstMatch.tap(); sleep(1)
+        let name = app.textFields["Name"].firstMatch; name.tap(); name.typeText("Evening"); app.buttons["Create"].tap(); sleep(2); shot("17-new-playlist-light")
+
+        tab("Home"); app.buttons["Profile"].firstMatch.tap(); sleep(1); shot("18-profile-light")
+        app.swipeUp(); sleep(1); shot("34-profile-bottom")
+        app.buttons["Save a backup file"].firstMatch.tap(); sleep(3); shot("35-backup-share")
+        XCTAssertTrue(any("Keeps backup").waitForExistence(timeout: 5)); app.terminate(); launch(look: "1"); sleep(2); app.buttons["Profile"].firstMatch.tap(); sleep(1)
+        any("Connected apps").tap(); sleep(1); shot("19-connected-light")
+        app.buttons["Connect Apple Music"].tap(); sleep(1)
+        XCTAssertTrue(app.buttons["Disconnect Apple Music"].exists)
+        app.buttons["Disconnect Apple Music"].tap(); sleep(1)
+        app.terminate(); launch(look: "2"); sleep(2)
+        app.buttons["Profile"].firstMatch.tap(); sleep(1); shot("20-profile-dark")
+        any("Connected apps").tap(); sleep(1); shot("21-connected-dark")
+    }
+
+    /// Search in Discover, an album saved as a whole, then deleted as a whole from the history.
+    func testAlbumAndHistory() {
+        launch(look: "1", songs: [1]); sleep(4); tab("Discover")
+        XCTAssertTrue(app.staticTexts["Popular right now"].waitForExistence(timeout: 20))
+        let field = app.textFields["Artist, album or song"].firstMatch
+        field.tap(); field.typeText("marlo\n")
+        XCTAssertTrue(app.staticTexts["Artists"].waitForExistence(timeout: 10)); sleep(1); shot("50-discover-search")
+        XCTAssertTrue(app.staticTexts["Songs"].exists)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Marlo & the Quiet'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Top songs"].waitForExistence(timeout: 10)); sleep(1); shot("51-artist")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Market'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Download album"].waitForExistence(timeout: 10)); sleep(1); shot("52-album")
+        app.buttons["Download album"].tap()
+        XCTAssertTrue(any("In your library, under Albums").waitForExistence(timeout: 30)); sleep(2)
+        tab("Library"); shot("53-library-albums")
+        XCTAssertTrue(app.staticTexts["Albums"].exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Market' AND label CONTAINS '3 songs'")).firstMatch.exists)
+
+        app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2); shot("54-history")
+        app.buttons["Delete Night Market"].firstMatch.tap(); sleep(1); shot("55-delete-all")
+        app.buttons["Delete 3 songs"].firstMatch.tap(); sleep(1)
+        XCTAssertFalse(app.buttons["Delete Night Market"].exists)
+        app.buttons["Done"].tap(); sleep(1)
+        XCTAssertTrue(app.staticTexts["1 song"].firstMatch.waitForExistence(timeout: 5), "only the other song is left")
+        XCTAssertFalse(app.staticTexts["Albums"].exists)
+    }
+
+    /// Favorites on Home, a swipe that deletes, Undo, and the look changing inside Profile.
+    func testFavoritesAndSwipe() {
+        launch(look: "1", songs: [1, 2, 4]); sleep(8)
+        heart.tap(); sleep(3); app.swipeDown(); shot("56-home-favorites")
+        XCTAssertTrue(app.buttons["Play Favorites"].exists)
+        tab("Library"); shot("57-library-favorites")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Favorites'")).firstMatch.tap(); sleep(1)
+        XCTAssertTrue(app.buttons["Shuffle"].waitForExistence(timeout: 5)); app.buttons["Back"].tap(); sleep(1)
+        for _ in 0..<4 where !(app.staticTexts["Harbour Lights"].firstMatch.isHittable) { app.swipeUp(velocity: .slow); sleep(1) }
+        let row = app.staticTexts["Harbour Lights"].firstMatch
+        func swipe(_ far: CGFloat) { let a = row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)); a.press(forDuration: 0.02, thenDragTo: a.withOffset(CGVector(dx: -far, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1) }
+        swipe(50); sleep(1); XCTAssertTrue(row.exists, "a short swipe changes nothing")
+        XCTAssertFalse(app.buttons["mini"].exists, "and does not start the song")
+        swipe(160); XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 3)); shot("58-deleted")
+        XCTAssertFalse(row.exists); app.buttons["Undo"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 3), "back again")
+        tab("Home"); app.swipeDown(); app.buttons["Profile"].firstMatch.tap(); sleep(1); app.buttons["Dark"].firstMatch.tap(); sleep(1); shot("59-profile-turned-dark")
+    }
+
+    /// A video is saved with its sound and plays; it stays in the Library.
+    func testVideo() {
+        launch(look: "1", songs: [1]); sleep(5)
+        app.buttons["more Harbour Lights"].firstMatch.tap(); sleep(1); app.buttons["Save and watch video"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Delete video"].waitForExistence(timeout: 40)); sleep(4); shot("60-video")
+        app.buttons["Close video"].tap(); sleep(1); tab("Library"); shot("61-videos")
+        XCTAssertTrue(app.buttons["Video, Harbour Lights"].exists)
+    }
+
+    /// The next song has to start while Keeps is in the background.
+    func testBackgroundCarriesOn() {
+        launch(look: "1"); waitForSongs()
+        let song = app.scrollViews.staticTexts["Small Hours"].firstMatch   // not the small player, which can show the same name
+        for _ in 0..<8 where !(song.exists && song.isHittable && song.frame.maxY < 640) { app.swipeUp(velocity: .slow); sleep(1) }
+        // Tap only once the list has stopped moving, or the tap lands on the row below.
+        var y = song.frame.minY; sleep(1)
+        for _ in 0..<5 where song.frame.minY != y { y = song.frame.minY; sleep(1) }
+        shot("39-before-tap"); song.tap()
+        XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["mini"].firstMatch.tap(); sleep(3)
+        XCTAssertTrue(app.scrollViews["player"].staticTexts["Small Hours"].exists)
+        app.buttons["Repeat"].tap()   // the song can be the last one
+        app.sliders["Position"].adjust(toNormalizedSliderPosition: 0.8); sleep(1)
+        XCUIDevice.shared.press(.home); sleep(25)
+        app.activate(); sleep(2); shot("22-after-background")
+        XCTAssertFalse(app.scrollViews["player"].staticTexts["Small Hours"].exists, "moved on by itself")
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.exists, "still playing")
+        app.buttons["Close player"].tap()
+    }
+
+    /// The library must keep answering while it is scrolled up and down.
+    func testBScrolling() {
+        launch(look: "1"); waitForSongs()
+        for n in 0..<8 {
+            let t = Date()
+            for _ in 0..<3 { app.swipeUp() }
+            for _ in 0..<3 { app.swipeDown() }
+            _ = app.scrollViews.staticTexts["Small Hours"].firstMatch.exists
+            print("SCROLL round \(n): \(Int(Date().timeIntervalSince(t))) s"); XCTAssertLessThan(Date().timeIntervalSince(t), 40, "keeps answering")
+        }
+    }
+
+    /// A Spotify playlist becomes a playlist of the same songs, and says which one YouTube does not have.
+    func testSpotify() {
+        launch(look: "1", songs: []); sleep(2)
+        UIPasteboard.general.string = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"
+        app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        XCTAssertTrue(app.staticTexts["Spotify mix"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Saved, 3 songs. Not on YouTube: Nobody Atall - Nowhere To Be Found"].waitForExistence(timeout: 60)); shot("40-spotify-saved")
+        app.buttons["Done"].tap(); sleep(1); tab("Library")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Spotify mix'")).firstMatch.tap(); sleep(2); shot("41-spotify-playlist")
+        for s in ["Saturn Is Leaving", "Harbour Lights", "Small Hours"] { XCTAssertTrue(app.staticTexts[s].exists, s) }
+    }
+
+    /// A SoundCloud song link brings the same song; a SoundCloud playlist says that it can't.
+    func testSoundCloud() {
+        launch(look: "1", songs: []); sleep(2)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        UIPasteboard.general.string = "https://soundcloud.com/marlo/tin-roof?si=abc&utm_source=clipboard"
+        app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
+        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        XCTAssertTrue(app.staticTexts["Tin Roof"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 30)); shot("48-soundcloud-saved")
+        app.buttons["Done"].tap(); sleep(1)
+        UIPasteboard.general.string = "https://soundcloud.com/marlo/sets/night-market"
+        app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
+        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        XCTAssertTrue(any("only save single songs").waitForExistence(timeout: 15)); shot("49-soundcloud-playlist")
+        app.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// Signing in brings the account's Music and Podcasts into Discover; a song from there can be saved; disconnecting removes them.
+    func testYouTubeAccount() {
+        launch(look: "1"); waitForSongs(); tab("Discover"); sleep(1); shot("42-discover-connect")
+        app.buttons["Connect YouTube"].tap()
+        let go = app.webViews.buttons["Continue"].firstMatch
+        XCTAssertTrue(go.waitForExistence(timeout: 20)); sleep(1); shot("43-sign-in"); go.tap()
+        XCTAssertTrue(app.staticTexts["Music from your YouTube"].waitForExistence(timeout: 40)); sleep(1); shot("44-discover-mine")
+        XCTAssertTrue(app.staticTexts["Podcasts from your YouTube"].exists)
+        XCTAssertTrue(app.staticTexts["Talking about records"].exists)
+        XCTAssertFalse(app.staticTexts["A live stream"].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Harbour Lights' AND label CONTAINS 'Ines Okafor, '")).count, 2, "in both parts")
+        app.terminate(); launch(look: "1"); sleep(2); tab("Discover")
+        XCTAssertTrue(app.staticTexts["Music from your YouTube"].waitForExistence(timeout: 20), "stays connected")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Glass Garden'")).firstMatch
+        XCTAssertTrue(row.exists); XCTAssertTrue(row.label.contains("Save"), "not saved before: " + row.label)
+        row.tap()
+        let owned = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Glass Garden' AND label CONTAINS 'In your library'")).firstMatch
+        XCTAssertTrue(owned.waitForExistence(timeout: 20), "saved from Discover")
+        tab("Home"); app.swipeDown(); sleep(1)
+        let here = app.scrollViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Glass Garden' AND NOT label CONTAINS 'ownload'")).firstMatch
+        XCTAssertTrue(here.waitForExistence(timeout: 25), "and downloaded"); shot("47-from-discover")
+        tab("Home"); app.buttons["Profile"].firstMatch.tap(); sleep(1); any("Connected apps").tap(); sleep(1); shot("45-connected-account")
+        app.buttons["Disconnect YouTube"].tap()
+        XCTAssertTrue(app.buttons["Connect YouTube"].waitForExistence(timeout: 10))
+    }
+
+    /// The real Google page has to open inside the app. Only looked at, because it needs the internet.
+    func testRealSignInPage() {
+        app = XCUIApplication(); app.launch(); sleep(2)
+        app.tabBars.buttons["Discover"].firstMatch.tap(); sleep(2)
+        app.buttons["Connect YouTube"].tap(); sleep(12); shot("46-google-sign-in")
+    }
+
+    /// A copied link starts saving as soon as Add opens, and finishes.
+    func testCopiedLink() {
+        launch(look: "2"); waitForSongs()
+        UIPasteboard.general.string = "https://youtu.be/keepsong003?si=abc"
+        app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["adding"].firstMatch.waitForExistence(timeout: 10), "starts without another tap")
+        XCTAssertTrue(app.staticTexts["Leaving Again"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 15), "the song reaches the phone"); shot("23-add-dark")
+        let field = app.textFields.firstMatch
+        field.tap(); field.typeText("open window\n")
+        XCTAssertTrue(app.staticTexts["Results"].waitForExistence(timeout: 10)); sleep(1); shot("24-search-dark")
+    }
+
+    /// Runs last: iOS shows its own message after the change, and only a restart reliably gets past it in a test.
+    func testZIcon() {
+        func page() { app.buttons["Profile"].firstMatch.tap(); sleep(1); app.swipeUp(); sleep(1); app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'App icon'")).firstMatch.tap(); sleep(2) }
+        launch(look: "1"); sleep(2); page(); shot("36-icon-page")
+        app.buttons["Purple"].firstMatch.tap(); app.buttons["Aurora"].firstMatch.tap(); sleep(2); shot("37-icon-built")
+        app.buttons["Use this icon"].tap(); sleep(3); shot("38-icon-changed")
+        app.terminate(); sleep(1); launch(look: "1"); sleep(2); page()
+        XCTAssertTrue(app.buttons["In use"].exists, "the icon stays changed")
+    }
+}
