@@ -84,7 +84,7 @@ struct DiscoverView: View {
         .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
         .refreshable { await load() }
         .onChange(of: account.on) { _, on in if on { Task { await mine() } } else { page.mine = nil; keep() } }
-        .task(id: "\(visible) \(taste)") { if visible, page.taste ?? [] != taste || page.made < Date().addingTimeInterval(-6 * 3600) || page.sections.isEmpty || page.shelves == nil || (account.on && page.mine == nil) { await load() } }
+        .task(id: "\(visible) \(taste)") { if visible, page.taste ?? [] != taste || page.made < Date().addingTimeInterval(-6 * 3600) || page.sections.isEmpty || page.shelves == nil || (account.on && page.mine == nil) { Task { await load() } } }   // its own task: leaving the page must not stop it halfway
     }
 
     @ViewBuilder private func results(_ f: YouTubeClient.Found) -> some View {
@@ -188,6 +188,12 @@ struct DiscoverView: View {
         guard !busy else { return }
         busy = true; defer { busy = false }
         await mine()
+        // Once more when the taste changed meanwhile.
+        repeat { await fill() } while problem == nil && page.taste ?? [] != taste
+    }
+
+    private func fill() async {
+        problem = nil
         do {
             let yt = YouTubeClient.shared, liked = taste
             var used = Set(library.tracks.compactMap(\.videoId))
@@ -214,7 +220,7 @@ struct DiscoverView: View {
             if let c = try? await charts, !c.isEmpty { page.charts = c }
             page.made = Date(); problem = nil
             keep()
-        } catch is CancellationError {} catch { problem = error.localizedDescription }
+        } catch { problem = error.localizedDescription }
     }
 }
 

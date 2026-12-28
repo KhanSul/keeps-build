@@ -217,7 +217,11 @@ final class Library {
         saved.playlists[i].art = art; changed()
     }
 
-    func deletePlaylist(_ id: UUID) { saved.playlists.removeAll { $0.id == id }; changed() }
+    func deletePlaylist(_ id: UUID) {
+        // What was still coming into it stops, or it would be made again.
+        for a in saved.adding where a.playlist == id { cancel(a.id) }
+        saved.playlists.removeAll { $0.id == id }; changed()
+    }
 
     func played(_ id: String) {
         saved.plays[id, default: 0] += 1; heard(id)
@@ -335,7 +339,7 @@ final class Library {
     }
 
     private func before(_ ids: [String]) -> Undo {
-        Undo(tracks: songs(ids), here: here.intersection(ids), likes: saved.likes, playlists: saved.playlists, history: saved.history)
+        Undo(tracks: songs(ids), here: here.union(saved.wanted).intersection(ids), likes: saved.likes, playlists: saved.playlists, history: saved.history)
     }
 
     /// shortcut: the audio is fetched again, so without internet the songs come back with the cloud sign. Keep the files until the message is gone if that matters.
@@ -345,9 +349,12 @@ final class Library {
         // What an import added in the meantime stays.
         let likes = Set(u.likes), lists = Set(u.playlists.map(\.id)), past = Set((u.history ?? []).map(\.id)), now = saved
         saved.likes = now.likes.filter { !likes.contains($0) } + u.likes
-        saved.playlists = now.playlists.filter { !lists.contains($0.id) } + u.playlists.map { old in
-            var p = old; let have = Set(old.songs)
-            p.songs += now.playlists.first { $0.id == old.id }?.songs.filter { !have.contains($0) } ?? []
+        let gone = Set(u.tracks.map(\.id))
+        saved.playlists = now.playlists.filter { !lists.contains($0.id) } + u.playlists.compactMap { old in
+            // Its name and cover may be new. A list that is gone comes back only when it went with these songs.
+            guard var p = now.playlists.first(where: { $0.id == old.id }) else { return !old.songs.isEmpty && gone.isSuperset(of: old.songs) ? old : nil }
+            let have = Set(old.songs)
+            p.songs = old.songs + p.songs.filter { !have.contains($0) }
             return p
         }
         saved.history = (now.history ?? []).filter { !past.contains($0.id) } + (u.history ?? []).map { old in
@@ -756,9 +763,11 @@ final class Library {
             if UIApplication.shared.backgroundTimeRemaining > 60 { again = true }
             return
         }
-        saved.adding[i].next = nil; finding[a.id] = nil
+        finding[a.id] = nil
+        // Nothing at all: the list is kept, so Try again can start over.
+        if l != Self.liked, saved.adding[i].playlist == nil { saved.adding[i].next = 0; saved.adding[i].missing = nil; saved.adding[i].problem = "YouTube has none of these songs."; return }
+        saved.adding[i].next = nil
         try? FileManager.default.removeItem(at: Files.move(a.id))
-        if l != Self.liked, saved.adding[i].playlist == nil { saved.adding[i].problem = "YouTube has none of these songs." }
     }
 
     /// Finds the album on YouTube Music. The next round saves it like any album.

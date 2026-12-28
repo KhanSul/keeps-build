@@ -168,7 +168,7 @@ final class Player: NSObject {
         guard let found = try? await YouTubeClient.shared.radio(v), goesOn, repeating == .off, current == id, index == queue.count - 1 else { return }
         let new = Library.shared.visit(Array(found.filter { $0.videoId.map { !queue.contains("yt_" + $0) } ?? false }.prefix(25)))
         guard let first = new.first else { return }
-        grown = queue.count; queue += new; original += new; store()
+        grown = grown ?? queue.count; queue += new; original += new; store()
         _ = await Library.shared.ensureHere(first)
     }
     private func shrink() {
@@ -187,7 +187,7 @@ final class Player: NSObject {
     }
 
     func forget(_ id: String) {
-        let heardNow = current == id, go = heardNow && playing
+        let heardNow = current == id, go = heardNow && (playing || loading)
         if heardNow { stop() }
         // The one after it takes its place and plays on.
         let place = queue.prefix(index).filter { $0 != id }.count
@@ -226,7 +226,7 @@ final class Player: NSObject {
 
     private func close() { audio?.onEnd = nil; audio?.stop(); audio = nil; film?.pause(); film = nil }
 
-    func stop() { fresh(nil); close(); playing = false; loading = false; time = 0; timer?.invalidate(); info() }
+    func stop() { request += 1; fresh(nil); close(); playing = false; loading = false; time = 0; timer?.invalidate(); info() }
 
     /// Closes the file of a paused song, so it can be deleted. Playing again fetches it and goes on from the same place.
     func letGo() { close(); loading = false; store() }
@@ -258,7 +258,7 @@ final class Player: NSObject {
 
     /// Plays the current song, fetching it from YouTube when it is not on the phone. Skips past songs it cannot reach.
     private func load(autoplay: Bool, at start: Double = 0) async {
-        request += 1; let mine = request
+        request += 1; let mine = request, awake = sleepAt.map { $0 > .now } ?? false
         note()
         close(); time = start; playing = false; loading = false
         let hold = UIApplication.shared.beginBackgroundTask()
@@ -303,7 +303,9 @@ final class Player: NSObject {
                 index = (index + 1) % queue.count; time = 0; continue
             }
             if skipped > 0 { Library.shared.say(skipped == 1 ? "Skipped a song that could not be downloaded" : "Skipped \(skipped) songs that could not be downloaded") }
-            if autoplay { play() } else { info() }
+            // The sleep timer may run out while a song is fetched.
+            if autoplay, awake, let s = sleepAt, s <= .now { sleepAt = nil; info(); Library.shared.say("Good night") }
+            else if autoplay { play() } else { info() }
             store()
             Library.shared.emptyVisitors(but: Set(queue[max(0, index - 1)..<min(queue.count, index + 3)]))
             // Have the next song ready before this one ends, so playback carries on with the screen locked.
