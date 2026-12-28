@@ -37,4 +37,5 @@ for f in [f for f in os.listdir('raw') if f.endswith('.ips')][:2]:
     print('CRASH error:',c.get('exception',{}).get('type'),c.get('asi'),[x.get('symbol','?')[:90] for x in t[:12]])
 print(sorted(os.listdir('shots')))
 P
+cp "$L" shots/stub.log || true
 grep -q "TEST SUCCEEDED" test.log

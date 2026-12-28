@@ -130,7 +130,7 @@ struct SignInView: View {
         func makeCoordinator() -> Guide { Guide(done) }
         func makeUIView(context: Context) -> WKWebView {
             let w = WKWebView(); w.customUserAgent = YouTubeAccount.phone; w.navigationDelegate = context.coordinator
-            w.allowsBackForwardNavigationGestures = true
+            w.allowsBackForwardNavigationGestures = true; w.scrollView.showsVerticalScrollIndicator = false; w.scrollView.showsHorizontalScrollIndicator = false
             w.load(URLRequest(url: YouTubeAccount.signIn)); return w
         }
         func updateUIView(_ w: WKWebView, context: Context) {}

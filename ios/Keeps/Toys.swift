@@ -28,9 +28,14 @@ final class Toys {
         for d in decks { d.attach(engine) }
         let n = NotificationCenter.default
         n.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.quiet() } }
+        // Headphones can come without the engine noticing, and this sound is not for ears.
+        n.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated {
+            if let self, self.left != nil, !Self.speaker { self.quiet(); self.problem = Self.unplug }
+        } }
         n.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.changed() } }
     }
 
+    private static let unplug = "Disconnect your headphones first. This sound is only for the speaker."
     /// The sound comes from the iPhone itself, not from headphones or a speaker elsewhere.
     static var speaker: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.allSatisfy { $0.portType == .builtInSpeaker } }
 
@@ -63,7 +68,7 @@ final class Toys {
 
     func water() {
         guard begin() else { return }
-        guard Self.speaker else { quiet(); problem = "Disconnect your headphones first. This sound is only for the speaker."; return }
+        guard Self.speaker else { quiet(); problem = Self.unplug; return }
         left = Water.seconds; voice.water = true
         clock = Task { [weak self] in
             while let n = self?.left, n > 0 {

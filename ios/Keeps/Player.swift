@@ -54,8 +54,12 @@ final class Player: NSObject {
     @ObservationIgnored private var heard = 0.0
     @ObservationIgnored private var noted = 0.0
     @ObservationIgnored private var resumeAfterCall = false
-    /// Songs put after the current one by hand, so the second lands behind the first.
-    @ObservationIgnored private var lined = (after: "", count: 0)
+    /// Songs put into Up next by hand that were not heard yet, in their order. They stay when another list is played.
+    @ObservationIgnored private var picked: [String] = []
+    /// How many of them come right after this song.
+    private var ahead: Int { queue.dropFirst(index + 1).prefix { picked.contains($0) }.count }
+    /// Where the video is going, until it is there.
+    @ObservationIgnored private var aim: Double?
     /// Where a stream last broke off, so it is not begun again and again at the same place.
     @ObservationIgnored private var broken = (id: "", at: 0.0)
 
@@ -108,13 +112,13 @@ final class Player: NSObject {
     func play(_ ids: [String], from id: String? = nil, shuffle: Bool? = nil) {
         guard !ids.isEmpty else { return }
         if let shuffle { shuffled = shuffle }
-        // Songs put next by hand still come next.
-        let kept = lined.after == current ? Array(queue.dropFirst(index + 1).prefix(lined.count)) : []
+        let coming = Set(queue.dropFirst(index + 1))
         original = ids; grown = nil; choice += 1
         let first = id ?? (shuffled ? ids.randomElement()! : ids[0])
         if shuffled { queue = [first] + ids.filter { $0 != first }.shuffled(); index = 0 }
         else { queue = ids; index = ids.firstIndex(of: first) ?? 0 }
-        queue.insert(contentsOf: kept, at: index + 1); original.insert(contentsOf: kept, at: (original.firstIndex(of: first) ?? 0) + 1); lined = (first, kept.count)
+        picked = picked.filter { coming.contains($0) && $0 != first }
+        queue.insert(contentsOf: picked, at: index + 1); original.insert(contentsOf: picked, at: (original.firstIndex(of: first) ?? 0) + 1)
         Task { await load(autoplay: true) }
     }
 
@@ -142,17 +146,16 @@ final class Player: NSObject {
 
     func playNext(_ id: String) {
         if queue.isEmpty { play([id]); return }
-        if lined.after != current { lined = (current ?? "", 0) }
-        let place = min(queue.count, index + 1 + lined.count)
+        let n = ahead, place = min(queue.count, index + 1 + n)
         queue.insert(id, at: place)
-        original.insert(id, at: min(original.count, (current.flatMap { original.firstIndex(of: $0) } ?? original.count - 1) + 1 + lined.count)); lined.count += 1
+        original.insert(id, at: min(original.count, (current.flatMap { original.firstIndex(of: $0) } ?? original.count - 1) + 1 + n)); picked.insert(id, at: min(n, picked.count))
         if let g = grown { grown = max(g, place) + 1 }   // chosen by hand, so not one of the similar songs
         Library.shared.say("Plays next"); store()
     }
 
     func playLast(_ id: String) {
         if queue.isEmpty { play([id]); return }
-        shrink(); queue.append(id); original.append(id)
+        shrink(); queue.append(id); original.append(id); picked.append(id)
         Library.shared.say("Added to the end of Up next"); store()
     }
 
@@ -163,7 +166,7 @@ final class Player: NSObject {
         if place < index { index -= 1 }
         if let g = grown, place < g { grown = g - 1 }
         if let i = original.lastIndex(of: id) { original.remove(at: i) }
-        lined = ("", 0); store(); Task { await grow() }
+        picked.removeAll { $0 == id }; store(); Task { await grow() }
     }
 
     /// Songs that go well with this one, without saving them.
@@ -203,9 +206,9 @@ final class Player: NSObject {
     func jump(to position: Int) { guard queue.indices.contains(position) else { return }; index = position; Task { await load(autoplay: true) } }
 
     func toggleShuffle() {
-        shuffled.toggle(); shrink(); lined = ("", 0)
+        shuffled.toggle(); shrink()
         guard let c = current else { return }
-        if shuffled { queue = [c] + original.filter { $0 != c }.shuffled(); index = 0 }
+        if shuffled { queue = [c] + picked.filter { $0 != c } + original.filter { $0 != c && !picked.contains($0) }.shuffled(); index = 0 }
         else { queue = original; index = original.firstIndex(of: c) ?? 0 }
         store(); Task { await grow() }
     }
@@ -216,7 +219,7 @@ final class Player: NSObject {
         // The one after it takes its place and plays on.
         let place = queue.prefix(index).filter { $0 != id }.count
         if let g = grown { grown = queue.prefix(g).filter { $0 != id }.count }
-        queue.removeAll { $0 == id }; original.removeAll { $0 == id }
+        queue.removeAll { $0 == id }; original.removeAll { $0 == id }; picked.removeAll { $0 == id }
         index = place < queue.count ? place : 0
         store(); info()
         if go, place < queue.count { Task { await load(autoplay: true) } }
@@ -248,9 +251,12 @@ final class Player: NSObject {
     }
     private func fresh(_ t: Track?) { note(); hearing = t; heard = 0; noted = 0; counted = false }
 
-    func pause() { note(); audio?.pause(); film?.pause(); playing = false; waiting = false; timer?.invalidate(); tick(); info(); store() }
+    func pause() {
+        if loading { request += 1; loading = false }   // or it would start to play by itself a moment later
+        note(); audio?.pause(); film?.pause(); playing = false; waiting = false; timer?.invalidate(); tick(); info(); store()
+    }
 
-    private func close() { audio?.onEnd = nil; audio?.stop(); audio = nil; film?.pause(); film = nil }
+    private func close() { audio?.onEnd = nil; audio?.stop(); audio = nil; film?.pause(); film = nil; aim = nil }
 
     func stop() { request += 1; fresh(nil); close(); playing = false; loading = false; waiting = false; time = 0; timer?.invalidate(); info() }
 
@@ -259,12 +265,21 @@ final class Player: NSObject {
 
     func seek(_ t: Double) {
         time = min(max(0, t), max(0, duration - 0.3)); audio?.currentTime = time
-        film?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero); info(); store()
+        go(to: time); info(); store()
+    }
+
+    /// The video moves there while it plays on. Never waited for: over a stream it can take long, or not end at all.
+    private func go(to t: Double) {
+        guard let film else { return }
+        aim = t
+        film.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable [weak self] done in
+            Task { @MainActor in if done { self?.aim = nil } }
+        }
     }
 
     func next(byHand: Bool = true) {
         guard !queue.isEmpty else { return }
-        if index + 1 < queue.count { let was = current; index += 1; if lined.after == was { lined = (current ?? "", max(0, lined.count - 1)) } }
+        if index + 1 < queue.count { index += 1 }
         else if repeating == .all || byHand { index = 0; if queue.count == 1 && !byHand { seek(0) } }
         else {
             pause(); seek(0)
@@ -286,8 +301,8 @@ final class Player: NSObject {
     private func broke() {
         guard let id = current else { return }
         let go = playing, at = time, again = id != broken.id || at > broken.at + 5
-        broken = (id, at)
-        if !again { pause(); close(); Library.shared.say("The connection to YouTube was lost") }
+        broken = (id, at); close()   // first of all, or the dead stream is noticed again and again
+        if !again { pause(); Library.shared.say("The connection to YouTube was lost") }
         Task { await YouTubeClient.shared.forgetLive(); if again, current == id { await load(autoplay: go, at: at) } }
     }
 
@@ -314,12 +329,13 @@ final class Player: NSObject {
         var skipped = 0, blind: String?   // the song whose video did not start
         while let id = current, let t = Library.shared.track(id) {
             var live: YouTubeClient.Live?, stream: StreamSound?
-            let saved = Videos.shared.here.contains(id) && Videos.shared.online != id
+            var saved = Videos.shared.here.contains(id) && (Videos.shared.online != id || Library.shared.offline)
             if watching, !saved, blind != id {
                 loading = true; info()
                 live = await Videos.shared.find(t)
                 guard mine == request else { return }
                 loading = false
+                if live == nil, Videos.shared.here.contains(id) { Videos.shared.online = nil; saved = true }
             }
             let video = watching && blind != id && (saved || live != nil)
             if !video, !Library.shared.isHere(id) {
@@ -353,16 +369,17 @@ final class Player: NSObject {
                         loading = false; length = live.seconds
                         if !ok { blind = id; await YouTubeClient.shared.forgetLive(); Videos.shared.failed(id); continue }
                     } else { length = try await asset.load(.duration).seconds }
-                    // Video and song differ in length. Past the end of the other one, it starts over.
-                    if start > 0, start < length - 1, skipped == 0 { await f.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
                     guard mine == request else { return }
                     filmLength = length; film = f
+                    // Video and song differ in length. Past the end of the other one, it starts over.
+                    if start > 0, start < length - 1, skipped == 0 { go(to: start) }
                 } else {
                     let a: any Sounding = if let stream { stream } else { try sounding(t) }
                     if start > 0, start < a.duration - 1, skipped == 0 { a.currentTime = start }
                     audio = a
                 }
                 if hearing?.id != t.id || start == 0 { fresh(t) }
+                picked.removeAll { $0 == id }
             } catch {
                 guard mine == request else { return }
                 Library.shared.say("\(t.title) could not be played")
@@ -425,7 +442,8 @@ final class Player: NSObject {
     }
 
     private func tick() {
-        guard let now = film?.currentTime().seconds ?? audio?.currentTime, now.isFinite else { return }
+        if let f = film, let a = aim, f.currentTime().seconds > a, f.currentTime().seconds < a + 5 { aim = nil }
+        guard let now = (film == nil ? nil : aim) ?? film?.currentTime().seconds ?? audio?.currentTime, now.isFinite else { return }
         time = now
         let slow = playing && (film.map { $0.timeControlStatus == .waitingToPlayAtSpecifiedRate } ?? (audio as? StreamSound)?.waiting ?? false)
         if slow != waiting { waiting = slow }

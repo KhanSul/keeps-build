@@ -72,10 +72,10 @@ private struct WaterToy: View {
                 if toys.left != nil, !still {
                     TimelineView(.animation) { t in
                         let now = t.date.timeIntervalSinceReferenceDate
-                        ForEach(0..<3, id: \.self) { i in
+                        ZStack { ForEach(0..<3, id: \.self) { i in
                             let p = (now / 1.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
                             Circle().stroke(Color(red: 0.18, green: 0.6, blue: 0.95).opacity(1 - p), lineWidth: 3).frame(width: 170 + 150 * p, height: 170 + 150 * p)
-                        }
+                        } }.frame(width: 320, height: 320)
                     }
                 }
                 ArtCover(art: ToysView.Toy.water.art, radius: 85, side: 170).frame(width: 170)

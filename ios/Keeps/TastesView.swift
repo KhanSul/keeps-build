@@ -22,7 +22,7 @@ struct TastesView: View {
                     Text(first ? "What do you like?" : "Your taste").font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader).padding(.horizontal, 20).padding(.top, 20)
                     Text("It shapes Discover and New for you. Change it any time in Profile.").foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.top, 6)
                     Heading("Genres")
-                    SearchField(prompt: "Find or add any genre", text: $genre, busy: asking != nil) { if let g = shown.first, !typed.isEmpty { if !genres.contains(g) { Task { await add(g) } } } else if !typed.isEmpty { Task { await add(typed) } } }
+                    SearchField(prompt: "Find or add any genre", text: $genre, busy: asking != nil) { if !typed.isEmpty { Task { await add((genres + Taste.genres + Taste.more).first { $0.localizedCaseInsensitiveCompare(typed) == .orderedSame } ?? typed) } } }
                         .onChange(of: genre) { lost = nil }
                     if let lost { Text(lost).foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.top, 8) }
                     Flow(spacing: 8) {
@@ -57,7 +57,7 @@ struct TastesView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") {
                     let changed = genres != library.saved.genres ?? [] || artists != library.saved.artists ?? []
                     library.taste(genres: genres, artists: artists); dismiss(); Weekly.shared.refresh(again: changed)
-                }.font(.keeps(17, .bold)) }
+                }.font(.keeps(17, .bold)).disabled(asking != nil) }
             }
         }.interactiveDismissDisabled(first)
     }
@@ -72,7 +72,8 @@ struct TastesView: View {
 
     /// A genre without a list of its own must have music on YouTube, or Discover would stay empty for it.
     private func add(_ g: String) async {
-        guard asking == nil, !genres.contains(g) else { return }
+        guard asking == nil else { return }
+        if genres.contains(g) { genre = ""; return }
         if Taste.list(g) == nil {
             asking = g; defer { asking = nil }
             do { if try await YouTubeClient.shared.genre(g).isEmpty { lost = "YouTube Music has nothing called \(g)."; return } } catch { lost = error.localizedDescription; return }

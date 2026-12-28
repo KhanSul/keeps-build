@@ -21,7 +21,7 @@ struct PlayerView: View {
                         Button { open = false } label: { Icon(name: "down") }.accessibilityLabel("Close player")
                         Spacer()
                         if let id = t?.id {
-                            let film = player.film != nil || (player.watching && (videos.finding == id || videos.problems[id] != nil))
+                            let film = player.film != nil || (player.watching && (player.loading || videos.finding == id || videos.problems[id] != nil))
                             SwiftUI.Picker("Song or video", selection: Binding(get: { film }, set: { player.watch($0) })) { Text("Song").tag(false); Text("Video").tag(true) }
                                 .pickerStyle(.segmented).labelsHidden().frame(width: 168)
                         }
@@ -118,7 +118,7 @@ struct PlayerView: View {
 
     /// Over the cover while YouTube is asked for the video. The song plays on.
     @ViewBuilder private func finding(_ t: Track?) -> some View {
-        if let t, player.watching, player.film == nil, videos.finding == t.id || videos.problems[t.id] != nil {
+        if let t, player.watching, player.film == nil, player.loading || videos.finding == t.id || videos.problems[t.id] != nil {
             VStack(spacing: 12) {
                 if let p = videos.problems[t.id] {
                     Text(p).multilineTextAlignment(.center)

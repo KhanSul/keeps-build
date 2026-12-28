@@ -37,7 +37,7 @@ jobs:
         include:
           - { part: a, tests: "testAWholePlaylist testBackgroundCarriesOn testBScrolling testTasteAndMix" }
           - { part: b, tests: "testCoversAndProfile testListening testCopiedLink" }
-          - { part: c, tests: "testAlbumAndHistory testFavoritesAndSwipe testVideo testSpotify testRealSearch testInstant" }
+          - { part: c, tests: "testAlbumAndHistory testFavoritesAndSwipe testVideo testSpotify testRealSearch testInstant testBrokenStream" }
           - { part: d, tests: "testRealSignInPage testSoundCloud testYouTubeAccount testZIcon testMove testPinkAndToys" }
     steps:
       - uses: actions/checkout@v4

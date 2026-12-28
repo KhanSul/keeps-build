@@ -38,7 +38,9 @@ SONGS = {
 # only in genre playlists, so the weekly mix has songs that are new
 GENRE = {f"genresong{n:02}": {**SONGS[f"keepsong{n:03}"], "id": f"genresong{n:02}", "title": f"New song {n}", "artist": f"New artist {n}"} for n in range(1, 9)}
 # 44 minutes long and never downloaded, only streamed
-LONG = {"longsong001": {**SONGS["keepsong001"], "id": "longsong001", "title": "Long Mix", "artist": "Somebody Else", "seconds": 2640}}
+LONG = {"longsong001": {**SONGS["keepsong001"], "id": "longsong001", "title": "Long Mix", "artist": "Somebody Else", "seconds": 2640},
+        # the connection dies after twelve seconds of it
+        "brokensong1": {**SONGS["keepsong001"], "id": "brokensong1", "title": "Cut Short", "artist": "Somebody Else", "seconds": 600}}
 ALL = SONGS | GENRE | LONG
 CHUNK, SCREENS = 6, {240: (426, 200000), 360: (640, 500000), 720: (1280, 1500000), 1080: (1920, 4000000)}
 
@@ -374,6 +376,8 @@ class Handler(BaseHTTPRequestHandler):
         if cover and cover[1] in ALL:
             self.reply(ALL[cover[1]]["cover"], "image/jpeg")
         elif (stream := re.fullmatch(r"/hls/(\w+)/(\w+)\.(m3u8|ts)", url.path)) and stream[1] in ALL:
+            if stream[1] == "brokensong1" and int(query.get("n", 0)) >= 2:
+                return self.send_error(404)
             if stream[3] == "ts":
                 return self.reply((FIXTURES / f"{stream[2]}.ts").read_bytes(), "video/mp2t")
             self.reply(hls(f"http://localhost:{self.server.server_port}", ALL[stream[1]], stream[2]).encode(), "application/vnd.apple.mpegurl")

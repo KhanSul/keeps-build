@@ -54,7 +54,7 @@ final class StreamSound: Sounding {
         ]
     }
     static func ready(_ item: AVPlayerItem) async -> Bool {
-        for _ in 0..<400 where item.status == .unknown { try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { return false } }
+        for _ in 0..<240 where item.status == .unknown { try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { return false } }
         return item.status == .readyToPlay
     }
     /// Asked to play, but nothing has arrived to be heard yet.

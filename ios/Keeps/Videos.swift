@@ -80,7 +80,7 @@ final class Videos {
             defer { UIApplication.shared.endBackgroundTask(hold); tasks[t.id] = nil; arriving[t.id] = nil }
             do {
                 try await fetch(t)
-                here.insert(t.id); if Player.shared.film != nil { online = t.id }   // what plays now plays on
+                here.insert(t.id); if Player.shared.film != nil, Player.shared.current == t.id { online = t.id }   // what plays now plays on
                 Library.shared.say("Saved the video of \(t.title)")
             } catch {
                 if !Task.isCancelled { Library.shared.say(error is URLError ? "The internet connection was lost." : (error as? Trouble)?.text ?? "The video could not be saved.") }
@@ -151,7 +151,7 @@ struct QualityMenu: View {
         let shown = saved ? "Saved" : videos.quality == 0 ? "Auto" : "\(Manifest.nearest(videos.quality, sizes) ?? videos.quality)p"
         Menu {
             SwiftUI.Picker("Quality", selection: Binding(get: { saved ? -1 : videos.quality == 0 ? 0 : Manifest.nearest(videos.quality, sizes) ?? 0 }, set: { Player.shared.size($0) })) {
-                Text("Auto").tag(0); ForEach(sizes, id: \.self) { Text("\($0)p").tag($0) }
+                Text("Auto").tag(0); ForEach(sizes, id: \.self) { Text(verbatim: "\($0)p").tag($0) }
             }
             if videos.arriving[track.id] != nil { Button("Stop saving") { videos.delete(track.id) } }
             else if here { Button("Delete the saved video", role: .destructive) { videos.delete(track.id) } }

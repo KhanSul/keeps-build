@@ -32,7 +32,7 @@ struct SoundView: View {
                     }.pickerStyle(.menu).labelsHidden().tint(Color.accent).frame(minHeight: 44).padding(.horizontal, 8)
                     note("These curves even out the average measured sound of one model toward a neutral target. Each suits only that model, so choose None for other headphones or the speaker. AirPods already tune themselves, so this is optional.")
                     note("Curves from AutoEq by Jaakko Pasanen (MIT), with measurements by crinacle, Rtings and oratory1990.")
-                    note("Works for songs, not for videos.")
+                    note("Works for songs saved on this iPhone. Videos, and songs played without saving them, sound as they are.")
                 }.padding(.bottom, 30)
             }
             .foregroundStyle(Color.ink).background { Ground() }

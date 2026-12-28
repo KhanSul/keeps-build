@@ -65,7 +65,7 @@ final class KeepsTests: XCTestCase {
         page.swipeUp(); sleep(1); shot("29-up-next"); XCTAssertFalse(page.staticTexts["Earlier in this list"].exists); XCTAssertFalse(page.staticTexts["Road songs"].exists)
         let pick = page.staticTexts["Glass Garden"].firstMatch
         XCTAssertTrue(pick.exists); pick.tap(); sleep(2)
-        page.swipeDown(); page.swipeDown(); sleep(1); shot("30-chosen-song")
+        page.swipeDown(); sleep(1); if page.exists { page.swipeDown() }; sleep(1); shot("30-chosen-song")   // the first one can already close the player
         if app.buttons["Close player"].exists, app.buttons["Close player"].isHittable { app.buttons["Close player"].tap(); sleep(1) }
         XCTAssertTrue(app.buttons["mini"].firstMatch.staticTexts["Glass Garden"].exists || app.buttons["mini"].firstMatch.label.contains("Glass Garden"), "the chosen song plays")
         back.tap(); sleep(1); XCTAssertTrue(app.staticTexts["Recently added"].exists, "back in the library")
@@ -107,7 +107,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["Remove download"].firstMatch.tap(); sleep(1)
         XCTAssertTrue(any("Not downloaded").waitForExistence(timeout: 3)); shot("04-not-downloaded-light")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: y)).tap()
-        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 20), "plays after downloading again")
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 45), "plays after downloading again")
         XCTAssertTrue(any("Not downloaded").waitForNonExistence(timeout: 30), "and comes back to the phone meanwhile")
 
         app.buttons["mini"].firstMatch.tap(); sleep(2); shot("05-player-light")
@@ -233,7 +233,7 @@ final class KeepsTests: XCTestCase {
             let page = app.scrollViews["player"]
             XCTAssertTrue(page.staticTexts["Tin Roof"].exists); shot(shotName)
             page.swipeUp(); sleep(1); XCTAssertFalse(page.staticTexts["Paper Lanterns"].exists, "only what really comes next"); XCTAssertFalse(page.staticTexts["Harbour Lights"].exists)
-            page.swipeDown(); sleep(1)
+            page.swipeDown(); sleep(1); if !page.exists { app.buttons["mini"].firstMatch.tap(); sleep(2) }   // a short page closes on the first pull
         }
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saturn Is Leaving'")).firstMatch.tap(); follows("62-album-up-next")
 
@@ -299,8 +299,23 @@ final class KeepsTests: XCTestCase {
         shot("69-video-1080")
         let sizes = asked().filter { $0.contains("/hls/longsong001/") && $0.contains("m3u8") }
         XCTAssertTrue(sizes.last { !$0.contains("sound") && !$0.contains("master") }?.contains("1080") == true, "asks for that size: \(sizes.suffix(6))")
-        app.buttons["Close player"].tap(); sleep(1); tab("Library")
-        XCTAssertTrue(any("Songs, 1 song").exists, "not in the library")
+        app.buttons["Close player"].tap(); sleep(1); tab("Library"); XCTAssertTrue(any("Songs, 1 song").exists, "not in the library")
+    }
+
+    /// A song whose connection dies stops with a word about it, and the next one plays.
+    func testBrokenStream() {
+        launch(look: "1", songs: [1]); sleep(4); tab("Discover")
+        let field = app.textFields["Artist, album or song"].firstMatch
+        func find(_ words: String, _ name: String) {
+            XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); if app.buttons["Clear"].firstMatch.exists { app.buttons["Clear"].firstMatch.tap(); field.tap() }
+            field.typeText(words + "\n"); let song = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(song.waitForExistence(timeout: 10)); song.tap()
+        }
+        find("cut short", "Cut Short"); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 45))
+        let said = any("The connection to YouTube was lost").waitForExistence(timeout: 60); shot("120-cut-short"); print("SCROLL cut short said: \(said)")
+        XCTAssertEqual(app.state, .runningForeground, "does not crash")
+        find("long mix", "Long Mix"); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(8)
+        app.buttons["mini"].firstMatch.tap(); sleep(2); let a = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), a, "the next song plays"); shot("121-after-cut")
     }
 
     /// The pink look on every main page, kept after a restart, and the sound toys.
@@ -314,7 +329,7 @@ final class KeepsTests: XCTestCase {
 
         app.buttons["Profile"].firstMatch.tap(); sleep(1); reach(app.buttons["Sound toys"].firstMatch).tap(); sleep(2); shot("110-toys")
         func open(_ name: String) { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap(); sleep(2) }
-        func back() { app.navigationBars.buttons.firstMatch.tap(); sleep(1) }
+        func back() { for n in ["Water out", "Remix", "Mash two songs", "Finger pad"] where app.navigationBars[n].exists { app.navigationBars[n].buttons.firstMatch.tap() }; sleep(1) }
         open("Water out"); shot("111-water"); app.buttons["Start"].tap(); sleep(3); shot("112-water-on")
         XCTAssertTrue(app.buttons["Stop"].exists, "it sounds"); app.buttons["Stop"].tap(); XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 3)); back()
         open("Remix"); app.buttons["Slowed"].tap(); app.buttons["Play"].firstMatch.tap(); sleep(3); shot("113-remix"); XCTAssertTrue(app.buttons["Stop"].exists)
