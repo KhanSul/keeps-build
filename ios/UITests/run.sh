@@ -12,9 +12,9 @@ for i in $(seq 60); do curl -sf http://127.0.0.1:8799/log >/dev/null && break; s
 curl -sf http://localhost:8799/log >/dev/null
 python3 -B ios/UITests/test_stub.py
 ID=$(xcrun simctl list devices available -j | python3 -c "
-import json,sys
+import json,re,sys
 d=json.load(sys.stdin)['devices']
-best=max((k for k in d if 'iOS' in k and any('iPhone' in x['name'] for x in d[k])),key=lambda k:[int(n) for n in k.split('iOS-')[1].split('-')])
+best=max((k for k in d if re.search(r'iOS-[\d-]+\$',k) and any('iPhone' in x['name'] for x in d[k])),key=lambda k:[int(n) for n in k.split('iOS-')[1].split('-')])
 p=[x for x in d[best] if 'iPhone' in x['name']]
 print(next((x for x in p if x['name'].endswith('Pro')),p[0])['udid'])")
 xcrun simctl boot "$ID" || true

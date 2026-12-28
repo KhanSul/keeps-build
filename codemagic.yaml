@@ -11,13 +11,13 @@ workflows:
     name: Keeps app
     instance_type: mac_mini_m2
     max_build_duration: 20
-    environment: { xcode: latest }
+    environment: { xcode: 26.4 }
     scripts:
       - name: Checks
         script: swiftc -O ios/Keeps/{Art,Models,Artists,Spotify,SoundCloud,Trouble,Listening,Mix,Tones,Lyrics}.swift ios/Checks/main.swift -o check && ./check ios/Checks/art.json ios/UITests/Fixtures/spotify.zip
       - name: Compile
         script: |
-          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift > log 2>&1 && R=0 || R=1
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -D DEBUG -target arm64-apple-ios18.0 ios/Keeps/*.swift ios/Shared/*.swift > log 2>&1 && R=0 || R=1
           grep -E "error:|warning: (var|imm|unre)" log | sort -u || true
           exit $R
       - *project
@@ -32,7 +32,7 @@ workflows:
     name: Keeps tests
     instance_type: mac_mini_m2
     max_build_duration: 45
-    environment: { xcode: latest }
+    environment: { xcode: 26.4 }
     scripts:
       - *project
       - name: Test on a simulated iPhone

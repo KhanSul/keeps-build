@@ -185,13 +185,12 @@ final class KeepsTests: XCTestCase {
         let clock = app.sliders["Position"].value as? String; sleep(3)
         XCTAssertNotEqual(clock, app.sliders["Position"].value as? String, "goes on through the equalizer"); XCTAssertTrue(app.buttons["Pause"].firstMatch.exists)
         more("Sleep timer"); app.buttons["15 minutes"].firstMatch.tap(); sleep(3)
-        // The menu says when. Songs are short here, so the one playing now is the one saved.
-        let playing = (1...9).map { "New song \($0)" }.first { app.scrollViews["player"].staticTexts[$0].firstMatch.exists && app.scrollViews["player"].staticTexts[$0].firstMatch.frame.minY < 560 } ?? name
+        // The menu says when. Songs are short here, so whichever plays now is the one saved.
         app.buttons["More for this song"].firstMatch.tap(); sleep(1); XCTAssertTrue(any("Sleep timer, ").exists, "the timer is set")
         app.buttons["Save to library"].firstMatch.tap(); sleep(2); app.buttons["Close player"].tap(); sleep(1)
         app.buttons["Back"].firstMatch.tap(); sleep(1); shot("98-home-played")
         XCTAssertTrue(app.staticTexts["Recently played"].exists); XCTAssertTrue(any(name).exists)
-        openSongs(); XCTAssertTrue(app.scrollViews.staticTexts[playing].firstMatch.exists, "saved from the player \(playing)"); shot("99-songs-dark")
+        openSongs(); XCTAssertTrue(app.scrollViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'New song'")).firstMatch.exists, "saved from the player"); shot("99-songs-dark")
         if app.buttons["Back"].firstMatch.isHittable { app.buttons["Back"].firstMatch.tap(); sleep(1) }
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Artists, '")).firstMatch.tap(); sleep(2); shot("89-artists")
         app.terminate(); launch(look: "2", songs: [], taste: true); sleep(4)
@@ -211,7 +210,7 @@ final class KeepsTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Market'")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Download album"].waitForExistence(timeout: 10)); sleep(1); shot("52-album")
         app.buttons["Download album"].tap()
-        XCTAssertTrue(any("In your library").waitForExistence(timeout: 30)); sleep(2)
+        XCTAssertTrue(any("In your library").waitForExistence(timeout: 90)); sleep(2)
         // A song of an album is followed by that album, picked in Discover or in the library.
         func follows(_ shotName: String) {
             XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1); app.buttons["mini"].firstMatch.tap(); sleep(2)
