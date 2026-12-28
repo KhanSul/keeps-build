@@ -38,7 +38,8 @@ workflows:
       - name: Test on a simulated iPhone
         script: |
           system_profiler SPAudioDataType | head -30
-          ( for n in $(seq 24); do sleep 15; P=$(pgrep -f 'Keeps.app/Keeps$' | head -1); [ -n "$P" ] && { echo "== $(date +%T)"; sample "$P" 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Thread_.*[^d]$/p' | cut -c1-200 | head -60; } >> stacks.txt; done ) & W=$!
-          ONLY="-only-testing:UITests/KeepsTests/testTasteAndMix" bash ios/UITests/run.sh || true
-          kill $W || true; grep -nE "==|AudioSession|AVAudio|AudioQueue|AudioToolbox|mach_msg|semaphore|Player\.|Sound" stacks.txt | cut -c1-210 | tail -90
+          ( for n in $(seq 24); do sleep 15; P=$(pgrep -f 'Keeps.app/Keeps$' | head -1); [ -n "$P" ] && { echo "== $(date +%T)"; sample "$P" 1 -mayDie 2>/dev/null | grep -A70 'Call graph' | cut -c1-220; } >> stacks.txt; done ) & W=$!
+          R=0; ONLY="-only-testing:UITests/KeepsTests/testAlbumAndHistory -only-testing:UITests/KeepsTests/testListening" bash ios/UITests/run.sh || R=$?
+          kill $W || true; grep -nE "==|AudioSession|AVAudio|AudioQueue|AudioToolbox|semaphore|Player\.|EngineSound|FileSound" stacks.txt | cut -c1-210 | tail -120 || true
+          grep -E "Test Case.*(passed|failed)|error:" test.log; exit $R
     artifacts: [out/Keeps.ipa, shots/*.png, test.log, stacks.txt]
