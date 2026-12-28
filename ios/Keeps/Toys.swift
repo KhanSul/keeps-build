@@ -150,7 +150,10 @@ final class Deck {
     var room = 0.0 { didSet { reverb.wetDryMix = Float(room) } }
     var under = false { didSet { filter.bypass = !under } }
     @ObservationIgnored let out = AVAudioMixerNode()
-    @ObservationIgnored private let node = AVAudioPlayerNode(), tape = AVAudioUnitVarispeed(), filter = AVAudioUnitEQ(numberOfBands: 1), reverb = AVAudioUnitReverb()
+    @ObservationIgnored private let node = AVAudioPlayerNode()
+    @ObservationIgnored private let tape = AVAudioUnitVarispeed()
+    @ObservationIgnored private let filter = AVAudioUnitEQ(numberOfBands: 1)
+    @ObservationIgnored private let reverb = AVAudioUnitReverb()
     @ObservationIgnored private var file: AVAudioFile?
     @ObservationIgnored private var from: AVAudioFramePosition = 0
     @ObservationIgnored private var ticket = 0
