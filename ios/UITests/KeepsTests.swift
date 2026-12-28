@@ -25,9 +25,9 @@ final class KeepsTests: XCTestCase {
     var heart: XCUIElement { app.buttons.matching(identifier: "heart").allElementsBoundByIndex.last { $0.isHittable && $0.frame.midY > 120 && $0.frame.midY < 620 }! }
 
     /// Every song arrives, although some sessions are refused, one download is cut off once and one is slow.
-    func waitForSongs() {
+    func waitForSongs(_ count: String = "([789]|10) songs") {
         tab("Library")
-        let all = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES '(Songs, )?([789]|10) songs'")).firstMatch
+        let all = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "(Songs, )?" + count)).firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 60), "all songs download by themselves")
     }
     func openSongs() { tab("Library"); reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Songs, '")).firstMatch).tap(); XCTAssertTrue(app.buttons["Downloaded"].waitForExistence(timeout: 5)); sleep(1) }
@@ -260,7 +260,7 @@ final class KeepsTests: XCTestCase {
 
     /// Favorites on Home, a swipe that deletes, Undo, and the look changing inside Profile.
     func testFavoritesAndSwipe() {
-        launch(look: "1", songs: [1, 2, 4]); sleep(8)
+        launch(look: "1", songs: [1, 2, 4]); waitForSongs("3 songs"); tab("Home")
         heart.tap(); sleep(3); app.swipeDown(); shot("56-home-favorites")
         XCTAssertTrue(app.buttons["Play Favorites"].exists)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Favorites'")).firstMatch.tap(); sleep(1)
@@ -302,7 +302,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["Close player"].tap(); sleep(1); tab("Library"); XCTAssertTrue(any("Songs, 1 song").exists, "not in the library")
     }
 
-    /// A song whose connection dies stops with a word about it, and the next one plays.
+    /// A song whose stream dies plays on by itself, and so does the next one.
     func testBrokenStream() {
         launch(look: "1", songs: [1]); sleep(4); tab("Discover")
         let field = app.textFields["Artist, album or song"].firstMatch
@@ -312,7 +312,8 @@ final class KeepsTests: XCTestCase {
             XCTAssertTrue(song.waitForExistence(timeout: 10)); song.tap()
         }
         find("cut short", "Cut Short"); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 45))
-        let said = any("The connection to YouTube was lost").waitForExistence(timeout: 60); shot("120-cut-short"); XCTAssertTrue(said, "says that the connection was lost")
+        sleep(45); shot("120-cut-short")   // the player gives the stream up, and the song is fetched whole instead
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 45), "plays on by itself")
         XCTAssertEqual(app.state, .runningForeground, "does not crash")
         find("long mix", "Long Mix"); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(8)
         app.buttons["mini"].firstMatch.tap(); sleep(2); let a = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), a, "the next song plays"); shot("121-after-cut")
@@ -320,7 +321,7 @@ final class KeepsTests: XCTestCase {
 
     /// Songs chosen by hand keep their place in Up next when another song of the list is tapped, and none comes twice.
     func testPlayNextAndLast() {
-        launch(look: "1", songs: [1, 2, 4, 5]); tab("Library"); XCTAssertTrue(any("Songs, 4 songs").waitForExistence(timeout: 60)); openSongs()
+        launch(look: "1", songs: [1, 2, 4, 5]); waitForSongs("4 songs"); openSongs()
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'more '")).allElementsBoundByIndex.map { String($0.identifier.dropFirst(5)) }
         XCTAssertEqual(rows.count, 4)
         func put(_ n: Int, _ how: String) { app.buttons["more " + rows[n]].firstMatch.tap(); sleep(1); app.buttons[how].firstMatch.tap(); sleep(2) }
@@ -365,7 +366,7 @@ final class KeepsTests: XCTestCase {
 
     /// A video plays with its sound, and can be saved; then it stays in the Library.
     func testVideo() {
-        launch(look: "1", songs: [1]); sleep(5); openSongs()
+        launch(look: "1", songs: [1]); waitForSongs("1 song"); openSongs()
         reach(app.buttons["more Harbour Lights"].firstMatch).tap(); sleep(1); app.buttons["Watch video"].firstMatch.tap()
         // It plays in the player itself, in place of the cover, and the song is one tap away.
         let film = app.buttons["Full screen"].firstMatch

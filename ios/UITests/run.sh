@@ -19,23 +19,28 @@ p=[x for x in d[best] if 'iPhone' in x['name']]
 print(next((x for x in p if x['name'].endswith('Pro')),p[0])['udid'])")
 xcrun simctl boot "$ID" || true
 xcrun simctl bootstatus "$ID" -b >/dev/null
-cd ios
-R=0
-xcodebuild test -project Keeps.xcodeproj -scheme Keeps -destination "id=$ID" -derivedDataPath ../dd \
-  -resultBundlePath ../r.xcresult ${ONLY:-} 2>&1 | tee ../test.log | grep -E "error:|Test Case|TEST|failed|SCROLL" || R=$?
-cat "$(xcrun simctl get_app_container "$ID" app.keeps.personal data)/Library/Application Support/Keeps/gesture.log" | sed "s/^/GESTURE /" | tail -80 || true
-cd .. && xcrun xcresulttool export attachments --path r.xcresult --output-path raw || true
-python3 - <<'P'
-import json,os,shutil
-os.makedirs('shots',exist_ok=True)
-for t in json.load(open('raw/manifest.json')):
+X="-project ios/Keeps.xcodeproj -scheme Keeps -destination id=$ID -derivedDataPath dd"
+xcodebuild build-for-testing $X 2>&1 | grep -E "error:|TEST BUILD"
+# Each test gets the app newly installed, so none depends on what another one left behind.
+BAD=
+for T in ${ONLY:-$(grep -o 'func test[A-Za-z]*' ios/UITests/KeepsTests.swift | sed 's|func |-only-testing:UITests/KeepsTests/|')}; do
+  N=${T##*/}
+  xcrun simctl uninstall "$ID" app.keeps.personal || true
+  xcodebuild test-without-building $X -resultBundlePath "$N.xcresult" "$T" > test.log 2>&1 || BAD="$BAD $N"
+  grep -E "error:|Test Case|TEST|SCROLL" test.log || true
+  cat "$(xcrun simctl get_app_container "$ID" app.keeps.personal data)/Library/Application Support/Keeps/gesture.log" | sed "s/^/GESTURE /" | tail -30 || true
+  xcrun xcresulttool export attachments --path "$N.xcresult" --output-path "raw/$N" || true
+  python3 - "raw/$N" <<'P' || true
+import json,os,shutil,sys
+r=sys.argv[1]; os.makedirs('shots',exist_ok=True)
+for t in json.load(open(r+'/manifest.json')):
     for a in t['attachments']:
         n=a['suggestedHumanReadableName']
-        if n.endswith('.png'): shutil.copy('raw/'+a['exportedFileName'],'shots/'+n.split('_')[0]+'.png')
-for f in [f for f in os.listdir('raw') if f.endswith('.ips')][:2]:
-    c=json.loads(open('raw/'+f).read().split('\n',1)[1]); t=c['threads'][c.get('faultingThread',0)]['frames']
+        if n.endswith('.png'): shutil.copy(r+'/'+a['exportedFileName'],'shots/'+n.split('_')[0]+'.png')
+for f in [f for f in os.listdir(r) if f.endswith('.ips')][:2]:
+    c=json.loads(open(r+'/'+f).read().split('\n',1)[1]); t=c['threads'][c.get('faultingThread',0)]['frames']
     print('CRASH error:',c.get('exception',{}).get('type'),c.get('asi'),[x.get('symbol','?')[:90] for x in t[:12]])
-print(sorted(os.listdir('shots')))
 P
-cp "$L" shots/stub.log || true
-grep -q "TEST SUCCEEDED" test.log
+  cp "$L" shots/stub.log || true
+done
+[ -z "$BAD" ] || { echo "error: failed:$BAD"; exit 1; }

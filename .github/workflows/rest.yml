@@ -26,7 +26,6 @@ jobs:
       fail-fast: false
       matrix:
         on: [macos-26-intel]
-        # Listening starts on an empty phone, so it comes first in its part.
         tests: ["testListening testPinkAndToys", "testCoversAndProfile testCopiedLink testBrokenStream testPlayNextAndLast", "testAlbumAndHistory testFavoritesAndSwipe testInstant", "testAWholePlaylist testVideo testTasteAndMix testBackgroundCarriesOn testBScrolling", "testYouTubeAccount testSoundCloud testMove testSpotify testRealSignInPage testRealSearch testZIcon"]
     steps:
       - uses: actions/checkout@v4
