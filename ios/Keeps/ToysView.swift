@@ -152,7 +152,7 @@ private struct PlayStop: View {
     private let toys = Toys.shared
     var body: some View {
         Button(toys.spinning ? "Stop" : "Play") { toys.spinning ? toys.quiet() : toys.spin(both: both) }
-            .buttonStyle(Pill(strong: true)).disabled(toys.decks.prefix(both ? 2 : 1).contains { $0.track == nil }).padding(.bottom, 30)
+            .buttonStyle(Pill(strong: true)).disabled(toys.decks.prefix(both ? 2 : 1).contains { $0.track == nil }).accessibilityIdentifier("toy play").padding(.bottom, 30)
     }
 }
 

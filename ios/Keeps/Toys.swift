@@ -50,6 +50,7 @@ final class Toys {
 
     /// Ends whatever sounds.
     func quiet() {
+        problem = nil
         guard engine.isRunning || clock != nil || spinning || left != nil else { return }
         clock?.cancel(); clock = nil; left = nil; spinning = false; voice.level = 0; voice.water = false
         decks.forEach { $0.pause() }

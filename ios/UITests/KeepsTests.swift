@@ -312,10 +312,26 @@ final class KeepsTests: XCTestCase {
             XCTAssertTrue(song.waitForExistence(timeout: 10)); song.tap()
         }
         find("cut short", "Cut Short"); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 45))
-        let said = any("The connection to YouTube was lost").waitForExistence(timeout: 60); shot("120-cut-short"); print("SCROLL cut short said: \(said)")
+        let said = any("The connection to YouTube was lost").waitForExistence(timeout: 60); shot("120-cut-short"); XCTAssertTrue(said, "says that the connection was lost")
         XCTAssertEqual(app.state, .runningForeground, "does not crash")
         find("long mix", "Long Mix"); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(8)
         app.buttons["mini"].firstMatch.tap(); sleep(2); let a = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), a, "the next song plays"); shot("121-after-cut")
+    }
+
+    /// Songs chosen by hand keep their place in Up next when another song of the list is tapped, and none comes twice.
+    func testPlayNextAndLast() {
+        launch(look: "1", songs: [1, 2, 4, 5]); tab("Library"); XCTAssertTrue(any("Songs, 4 songs").waitForExistence(timeout: 60)); openSongs()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'more '")).allElementsBoundByIndex.map { String($0.identifier.dropFirst(5)) }
+        XCTAssertEqual(rows.count, 4)
+        func put(_ n: Int, _ how: String) { app.buttons["more " + rows[n]].firstMatch.tap(); sleep(1); app.buttons[how].firstMatch.tap(); sleep(2) }
+        app.staticTexts[rows[0]].firstMatch.tap(); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 20))
+        put(3, "Play next"); put(2, "Play last")
+        app.staticTexts[rows[1]].firstMatch.tap(); sleep(3)   // 0 1 2 3 becomes 0 1 (3) (2)
+        app.buttons["mini"].firstMatch.tap(); sleep(2)
+        let page = app.scrollViews["player"]; page.swipeUp(); sleep(1); shot("125-by-hand")
+        let a = page.staticTexts.matching(NSPredicate(format: "label == %@", rows[3])), b = page.staticTexts.matching(NSPredicate(format: "label == %@", rows[2]))
+        XCTAssertEqual(a.count, 1, "once"); XCTAssertEqual(b.count, 1, "once")
+        XCTAssertLessThan(a.firstMatch.frame.minY, b.firstMatch.frame.minY, "next comes before last")
     }
 
     /// The pink look on every main page, kept after a restart, and the sound toys.
@@ -329,19 +345,22 @@ final class KeepsTests: XCTestCase {
 
         app.buttons["Profile"].firstMatch.tap(); sleep(1); reach(app.buttons["Sound toys"].firstMatch).tap(); sleep(2); shot("110-toys")
         func open(_ name: String) { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap(); sleep(2) }
+        /// What lies on top. The pages under a sheet have buttons of the same name.
+        func top(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", words)).allElementsBoundByIndex.last { $0.isHittable } ?? app.buttons[words].firstMatch }
+        let play = app.buttons["toy play"].firstMatch
         func back() { for n in ["Water out", "Remix", "Mash two songs", "Finger pad"] where app.navigationBars[n].exists { app.navigationBars[n].buttons.firstMatch.tap() }; sleep(1) }
         open("Water out"); shot("111-water"); app.buttons["Start"].tap(); sleep(3); shot("112-water-on")
         XCTAssertTrue(app.buttons["Stop"].exists, "it sounds"); app.buttons["Stop"].tap(); XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 3)); back()
-        open("Remix"); app.buttons["Slowed"].tap(); app.buttons["Play"].firstMatch.tap(); sleep(3); shot("113-remix"); XCTAssertTrue(app.buttons["Stop"].exists)
-        app.buttons["8D"].tap(); sleep(1); app.buttons["Underwater"].tap(); sleep(2); app.buttons["Stop"].tap(); back()
+        open("Remix"); app.buttons["Slowed"].tap(); play.tap(); sleep(3); shot("113-remix"); XCTAssertEqual(play.label, "Stop")
+        app.buttons["8D"].tap(); sleep(1); app.buttons["Underwater"].tap(); sleep(2); play.tap(); sleep(1); XCTAssertEqual(play.label, "Play"); back()
         open("Mash two songs"); app.buttons["deck 1"].firstMatch.tap(); sleep(2); shot("114-pick-song")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Undertow'")).firstMatch.tap(); sleep(2)
-        app.buttons["Play"].firstMatch.tap(); sleep(3); shot("115-mash"); XCTAssertTrue(app.buttons["Stop"].exists)
-        app.sliders["Mix"].adjust(toNormalizedSliderPosition: 0.8); app.buttons["Ahead 5 seconds"].firstMatch.tap(); sleep(1); app.buttons["Stop"].tap(); back()
+        top("Undertow").tap(); sleep(2)
+        play.tap(); sleep(3); shot("115-mash"); XCTAssertEqual(play.label, "Stop")
+        app.sliders["Mix"].adjust(toNormalizedSliderPosition: 0.8); app.buttons["Ahead 5 seconds"].firstMatch.tap(); sleep(1); play.tap(); back()
         open("Finger pad"); let pad = any("Finger pad, "); _ = pad
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.35)), withVelocity: .slow, thenHoldForDuration: 0.5); shot("116-pad"); back()
-        app.buttons["Done"].firstMatch.tap(); sleep(1); app.buttons["Done"].firstMatch.tap(); sleep(1)
-        app.buttons["Play"].firstMatch.tap(); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "music goes on afterwards")
+        top("Done").tap(); sleep(1); top("Done").tap(); sleep(1)
+        top("Play").tap(); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "music goes on afterwards")
     }
 
     /// A video plays with its sound, and can be saved; then it stays in the Library.
