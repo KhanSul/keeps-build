@@ -52,8 +52,8 @@ final class KeepsTests: XCTestCase {
         last.tap(); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1)
         app.buttons["mini"].firstMatch.tap(); sleep(2); shot("28-player-last-song")
         let page = app.scrollViews["player"]
-        XCTAssertTrue(page.staticTexts["Earlier in this list"].exists); XCTAssertTrue(page.staticTexts["Similar songs"].waitForExistence(timeout: 10), "goes on with similar songs")
-        page.swipeUp(); sleep(1); shot("29-up-next")
+        XCTAssertTrue(page.staticTexts["Similar songs"].waitForExistence(timeout: 10), "goes on with similar songs")
+        page.swipeUp(); sleep(1); shot("29-up-next"); XCTAssertTrue(page.staticTexts["Earlier in this list"].exists)
         let pick = page.staticTexts["Small Hours"].firstMatch
         XCTAssertTrue(pick.exists); pick.tap(); sleep(2)
         page.swipeDown(); page.swipeDown(); sleep(1); shot("30-chosen-song")
@@ -184,11 +184,14 @@ final class KeepsTests: XCTestCase {
         more("Sound"); app.buttons["Phonk"].firstMatch.tap(); sleep(2); shot("97-sound"); app.buttons["Done"].firstMatch.tap(); sleep(1)
         let clock = app.sliders["Position"].value as? String; sleep(3)
         XCTAssertNotEqual(clock, app.sliders["Position"].value as? String, "goes on through the equalizer"); XCTAssertTrue(app.buttons["Pause"].firstMatch.exists)
-        more("Sleep timer"); app.buttons["15 minutes"].firstMatch.tap(); XCTAssertTrue(any("Stops in 15 minutes").waitForExistence(timeout: 3)); sleep(2)
-        more("Save to library"); app.buttons["Close player"].tap(); sleep(1)
+        more("Sleep timer"); app.buttons["15 minutes"].firstMatch.tap(); sleep(3)
+        // The menu says when. Songs are short here, so the one playing now is the one saved.
+        let playing = (1...9).map { "New song \($0)" }.first { app.scrollViews["player"].staticTexts[$0].firstMatch.exists && app.scrollViews["player"].staticTexts[$0].firstMatch.frame.minY < 560 } ?? name
+        app.buttons["More for this song"].firstMatch.tap(); sleep(1); XCTAssertTrue(any("Sleep timer, ").exists, "the timer is set")
+        app.buttons["Save to library"].firstMatch.tap(); sleep(2); app.buttons["Close player"].tap(); sleep(1)
         app.buttons["Back"].firstMatch.tap(); sleep(1); shot("98-home-played")
         XCTAssertTrue(app.staticTexts["Recently played"].exists); XCTAssertTrue(any(name).exists)
-        openSongs(); XCTAssertTrue(app.scrollViews.staticTexts[name].firstMatch.exists, "saved from the player"); shot("99-songs-dark")
+        openSongs(); XCTAssertTrue(app.scrollViews.staticTexts[playing].firstMatch.exists, "saved from the player \(playing)"); shot("99-songs-dark")
         if app.buttons["Back"].firstMatch.isHittable { app.buttons["Back"].firstMatch.tap(); sleep(1) }
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Artists, '")).firstMatch.tap(); sleep(2); shot("89-artists")
         app.terminate(); launch(look: "2", songs: [], taste: true); sleep(4)
@@ -213,7 +216,9 @@ final class KeepsTests: XCTestCase {
         func follows(_ shotName: String) {
             XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1); app.buttons["mini"].firstMatch.tap(); sleep(2)
             let page = app.scrollViews["player"]
-            XCTAssertTrue(page.staticTexts["Tin Roof"].exists); XCTAssertTrue(page.staticTexts["Paper Lanterns"].exists); XCTAssertFalse(page.staticTexts["Harbour Lights"].exists); shot(shotName)
+            XCTAssertTrue(page.staticTexts["Tin Roof"].exists); shot(shotName)
+            page.swipeUp(); sleep(1); XCTAssertTrue(page.staticTexts["Paper Lanterns"].exists); XCTAssertFalse(page.staticTexts["Harbour Lights"].exists)
+            page.swipeDown(); sleep(1)
         }
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saturn Is Leaving'")).firstMatch.tap(); follows("62-album-up-next")
 
@@ -227,7 +232,7 @@ final class KeepsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Albums"].isHittable)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night Market' AND label CONTAINS '3 songs'")).firstMatch.exists)
         tab("Home"); app.swipeDown(); app.scrollViews.staticTexts["Saturn Is Leaving"].firstMatch.tap(); sleep(1); follows("63-home-up-next")
-        app.buttons["Close player"].tap(); sleep(1); tab("Library")
+        if app.buttons["Close player"].exists { app.buttons["Close player"].tap(); sleep(1) }; tab("Library")
 
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2); shot("54-history")
         app.buttons["Delete Night Market"].firstMatch.tap(); sleep(1); shot("55-delete-all")

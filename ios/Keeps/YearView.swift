@@ -117,6 +117,11 @@ struct YearView: View {
         GeometryReader { screen in
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
+                // Behind the pages, not in them, so it reaches the edges of the screen.
+                if let y {
+                    ForEach(0..<7, id: \.self) { n in ArtFill(art: Self.art(y.year, n)).opacity(page == n ? 1 : 0) }
+                        .ignoresSafeArea().animation(.easeInOut(duration: 0.35), value: page).accessibilityHidden(true)
+                }
                 if let y { pages(y, screen.safeAreaInsets).id(which) } else if loaded { nothing } else { ProgressView().tint(.white).frame(maxHeight: .infinity) }
                 header(y, years.keys.sorted(by: >))
             }
@@ -235,7 +240,7 @@ struct YearView: View {
         // The frame is inset, not the content, so nothing scrolls under the menu or the page dots.
         .padding(.horizontal, 28).padding(.top, safe.top + (y.made ? 72 : 52)).padding(.bottom, safe.bottom + 48)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background { ArtFill(art: Self.art(y.year, 5)) }.tag(5)
+        .tag(5)
     }
 
     private func month(_ m: Int, _ top: [Year.Top]) -> some View {
@@ -282,7 +287,7 @@ struct YearView: View {
     private func slide(_ y: Year, _ n: Int, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4, content: content).padding(.horizontal, 28).padding(.vertical, 70)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background { ArtFill(art: Self.art(y.year, n)) }.tag(n)
+            .tag(n)
     }
 
     private func row(_ n: Int, _ t: Year.Top, _ words: String, round: Bool = false, side: CGFloat = 64) -> some View {
