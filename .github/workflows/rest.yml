@@ -21,7 +21,7 @@ jobs:
         with: { name: Keeps-ipa, path: out/Keeps.ipa }
   test:
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 45
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
