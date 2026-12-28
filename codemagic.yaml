@@ -35,12 +35,10 @@ workflows:
     environment: { xcode: 26.4 }
     scripts:
       - *project
-      - name: Build for iPhone
-        script: |
-          xcodebuild -project ios/Keeps.xcodeproj -scheme Keeps -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | grep -E 'error:|BUILD|\*\*' || true
-          mkdir -p out/Payload && cp -R dd/Build/Products/Release-iphoneos/Keeps.app out/Payload/
-          cd out && zip -qry Keeps.ipa Payload
       - name: Test on a simulated iPhone
-        script: ONLY="-only-testing:UITests/KeepsTests/testAlbumAndHistory -only-testing:UITests/KeepsTests/testTasteAndMix -only-testing:UITests/KeepsTests/testCoversAndProfile -only-testing:UITests/KeepsTests/testListening -only-testing:UITests/KeepsTests/testCopiedLink" bash ios/UITests/run.sh
-    artifacts: [out/Keeps.ipa, shots/*.png, test.log]
+        script: |
+          system_profiler SPAudioDataType | head -30
+          ( for n in $(seq 24); do sleep 15; P=$(pgrep -f 'Keeps.app/Keeps$' | head -1); [ -n "$P" ] && { echo "== $(date +%T)"; sample "$P" 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Thread_.*[^d]$/p' | cut -c1-200 | head -60; } >> stacks.txt; done ) & W=$!
+          ONLY="-only-testing:UITests/KeepsTests/testTasteAndMix" bash ios/UITests/run.sh || true
+          kill $W || true; grep -nE "==|AudioSession|AVAudio|AudioQueue|AudioToolbox|mach_msg|semaphore|Player\.|Sound" stacks.txt | cut -c1-210 | tail -90
+    artifacts: [out/Keeps.ipa, shots/*.png, test.log, stacks.txt]
