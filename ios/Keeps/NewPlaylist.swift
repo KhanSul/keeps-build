@@ -39,7 +39,7 @@ struct NewPlaylistView: View {
                 }
             }.padding(.bottom, 24)
         }
-        .foregroundStyle(Color.ink).background(Color.ground).presentationBackground(Color.ground).presentationDetents([.medium, .large])
+        .foregroundStyle(Color.ink).background { Ground() }.presentationBackground(Color.ground).presentationDetents([.medium, .large])
         .onAppear { typing = groups.isEmpty }
     }
 

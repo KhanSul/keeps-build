@@ -9,10 +9,12 @@ import UIKit
 ///   Asking for a song's last bytes tells the two apart, so a bad session is swapped before downloading.
 ///   A good one stays good and is kept.
 /// - Pieces over about 10 MB are slowed to a crawl, so `Downloads` never asks for more at once.
+/// - For listening without saving there is `live`, the streaming list Safari would use.
 actor YouTubeClient {
     static let shared = YouTubeClient()
 
     struct Stream: Sendable { var url: String; var size: Int; var agent: String; var seconds: Double }
+    struct Live: Sendable { var url: URL; var manifest: Manifest; var seconds: Double }
 
     private struct Route { var number: Int; var host = "www.youtube.com"; var agent: String; var client: [String: String] }
     private static let safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -28,6 +30,8 @@ actor YouTubeClient {
     private var visitor = UserDefaults.standard.string(forKey: "visitor")
     /// Kept while Keeps runs, so a list that was interrupted does not search again from the start.
     private var matches: [String: Item] = [:]
+    /// Streaming lists, which YouTube honors for about six hours.
+    private var lives: [String: (live: Live, at: Date)] = [:]
     private let web: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 15; c.timeoutIntervalForResource = 40
@@ -80,27 +84,23 @@ actor YouTubeClient {
     // MARK: Audio
 
     /// A working audio link for a video. Links last hours, so this is asked right before downloading, never stored.
-    /// With `video`, the picture alone, at most 720p.
-    func stream(_ id: String, video: Bool = false) async throws -> Stream {
-        var trouble = Trouble(text: "YouTube has no \(video ? "video" : "audio") for this one.", final: true)
+    /// With `video`, the picture alone, of at most that many lines.
+    func stream(_ id: String, video: Int? = nil) async throws -> Stream {
+        var trouble = Trouble(text: "YouTube has no \(video != nil ? "video" : "audio") for this one.", final: true)
         for route in Self.routes {
             var bad: String?
             tries: for _ in 0..<9 {
                 try Task.checkCancellation()
                 let v = try await session(replacing: bad)
-                let o = try await ask(route, "player", ["videoId": id, "contentCheckOk": true, "racyCheckOk": true], visitor: v)
-                let play = o["playabilityStatus"] as? [String: Any] ?? [:], details = o["videoDetails"] as? [String: Any] ?? [:]
-                let status = play["status"] as? String ?? "", reason = play["reason"] as? String ?? ""
-                if details["isLive"] as? Bool == true { throw Trouble(text: "This is a live stream. It can be saved once it has ended.", final: true) }
-                if status != "OK" {
-                    if reason.localizedCaseInsensitiveContains("bot") { trouble = Trouble(text: "YouTube is refusing this connection for now. Try again later or on another network.", busy: true); bad = v; continue tries }
-                    if reason.localizedCaseInsensitiveContains("age") || reason.localizedCaseInsensitiveContains("inappropriate") { throw Trouble(text: "YouTube only plays this one after an age check, so it can't be saved.", final: true) }
-                    trouble = Trouble(text: reason.isEmpty ? "YouTube does not offer this one." : "YouTube says: \(reason)", final: true)
-                    break tries
+                let o: [String: Any]
+                switch try await open(id, route, v) {
+                case .refused(let t): trouble = t; bad = v; continue tries
+                case .no(let t): trouble = t; break tries
+                case .yes(let answer): o = answer
                 }
-                let all = ((o["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]] ?? []).filter {
-                    guard ($0["mimeType"] as? String)?.hasPrefix(video ? "video/mp4; codecs=\"avc1" : "audio/mp4") == true, ($0["height"] as? Int ?? 0) <= 720 else { return false }
-                    return $0["url"] is String && Int($0["contentLength"] as? String ?? "") != nil
+                let all = ((o["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]] ?? []).filter { f in
+                    guard (f["mimeType"] as? String)?.hasPrefix(video != nil ? "video/mp4; codecs=\"avc1" : "audio/mp4") == true, video.map({ most in Manifest.size(f["width"] as? Int ?? 0, f["height"] as? Int ?? 0) <= most }) ?? true else { return false }
+                    return f["url"] is String && Int(f["contentLength"] as? String ?? "") != nil
                 }
                 func score(_ f: [String: Any]) -> Int {
                     // The original language first, untouched loudness next, then quality.
@@ -116,6 +116,47 @@ actor YouTubeClient {
         }
         throw trouble
     }
+
+    private enum Answer { case yes([String: Any]), refused(Trouble), no(Trouble) }
+    /// What YouTube says when a video is opened by one of the routes.
+    private func open(_ id: String, _ route: Route, _ visitor: String) async throws -> Answer {
+        let o = try await ask(route, "player", ["videoId": id, "contentCheckOk": true, "racyCheckOk": true], visitor: visitor)
+        let play = o["playabilityStatus"] as? [String: Any] ?? [:], details = o["videoDetails"] as? [String: Any] ?? [:]
+        let status = play["status"] as? String ?? "", reason = play["reason"] as? String ?? ""
+        if details["isLive"] as? Bool == true { throw Trouble(text: "This is a live stream. It can be saved once it has ended.", final: true) }
+        if status == "OK" { return .yes(o) }
+        if reason.localizedCaseInsensitiveContains("bot") { return .refused(Trouble(text: "YouTube is refusing this connection for now. Try again later or on another network.", busy: true)) }
+        if reason.localizedCaseInsensitiveContains("age") || reason.localizedCaseInsensitiveContains("inappropriate") { throw Trouble(text: "YouTube only plays this one after an age check, so Keeps can't.", final: true) }
+        return .no(Trouble(text: reason.isEmpty ? "YouTube does not offer this one." : "YouTube says: \(reason)", final: true))
+    }
+
+    /// For playing at once, without saving.
+    func live(_ id: String) async throws -> Live {
+        if let l = lives[id], l.at.timeIntervalSinceNow > -3 * 3600 { return l.live }
+        var trouble = Trouble(text: "YouTube has no stream of this one.", final: true)
+        for route in Self.routes {
+            var bad: String?
+            tries: for _ in 0..<4 {
+                try Task.checkCancellation()
+                let v = try await session(replacing: bad)
+                switch try await open(id, route, v) {
+                case .refused(let t): trouble = t; bad = v; continue tries
+                case .no(let t): trouble = t; break tries
+                case .yes(let o):
+                    guard let s = (o["streamingData"] as? [String: Any])?["hlsManifestUrl"] as? String, let url = URL(string: s) else { break tries }
+                    let (d, code) = try await data(URLRequest(url: url))
+                    guard code == 200, let m = Manifest(String(decoding: d, as: UTF8.self)) else { bad = v; continue tries }
+                    let l = Live(url: url, manifest: m, seconds: Double((o["videoDetails"] as? [String: Any])?["lengthSeconds"] as? String ?? "") ?? 0)
+                    lives[id] = (l, Date())
+                    return l
+                }
+            }
+        }
+        throw trouble
+    }
+
+    /// A stream broke off, so its link may have run out, or belongs to the network used before.
+    func forgetLive() { lives = [:] }
 
     private func reachesEnd(_ s: Stream) async throws -> Bool {
         let (d, code) = try await data(Self.request(s, from: max(0, s.size - 1024), to: s.size))
@@ -228,12 +269,21 @@ actor YouTubeClient {
         return Self.unique(Self.rows(try await ask(Self.music, "browse", ["browseId": list], visitor: visitor)))
     }
 
-    /// Songs of a genre. When its playlist is gone, whichever playlist YouTube Music puts forward for that name.
+    /// Songs of a genre. Without a playlist kept for it, one that YouTube Music or its listeners made and named after it.
     func genre(_ name: String) async throws -> [Item] {
         if let known = Taste.list(name) { do { return try await list(known).items } catch let t as Trouble { if !t.final { throw t } } }
-        let o = try await ask(Self.music, "search", ["query": name, "params": "EgeKAQQoADgBahIQBBADEAUQCRAKEBUQEBAOEBE%3D"], visitor: visitor)
-        guard let id = Self.find(Self.listRow, in: o).map(Self.target).first(where: { $0.hasPrefix("VL") }) else { return [] }
-        return try await list(String(id.dropFirst(2))).items
+        func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        var any: String?
+        for kind in ["EgeKAQQoADgBahIQBBADEAUQCRAKEBUQEBAOEBE%3D", "EgeKAQQoAEABahIQBBADEAUQCRAKEBUQEBAOEBE%3D"] {   // YouTube Music's own playlists, then everyone's
+            let o = try await ask(Self.music, "search", ["query": name, "params": kind], visitor: visitor)
+            let lists = Self.find(Self.listRow, in: o).map { (id: Self.target($0), title: Self.columns($0).first?.joined() ?? "") }.filter { $0.id.hasPrefix("VL") }
+            for l in lists.filter({ plain($0.title).contains(plain(name)) }).prefix(3) {
+                if let items = try? await list(String(l.id.dropFirst(2))).items, items.count >= 8 { return items }
+            }
+            any = lists.first?.id
+        }
+        guard let any else { return [] }
+        return try await list(String(any.dropFirst(2))).items
     }
 
     struct List: Sendable { var title: String; var items: [Item] }

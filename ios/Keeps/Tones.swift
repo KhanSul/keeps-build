@@ -111,3 +111,24 @@ enum Tones {
         return kinds.first { $0.1.contains { g.contains($0) } }?.0 ?? "flat"
     }
 }
+
+/// The sound that shakes water out of a speaker: a deep hum the small speaker moves widest at, with sweeps between.
+enum Water {
+    static let seconds = 30
+    /// Pitch and loudness at a moment.
+    static func tone(_ t: Double) -> (hz: Double, level: Double) {
+        let turn = t.truncatingRemainder(dividingBy: 5)
+        if turn < 3.4 { return (165, 0.95) }
+        if turn < 3.5 || turn >= 4.9 { return (165, 0) }
+        return (120 + 180 * (turn - 3.5) / 1.4, 0.95)
+    }
+}
+
+/// Which note a place on the finger pad plays. Five tones to the octave, so nothing sounds wrong.
+enum Pad {
+    static let notes = 15
+    static func hz(_ x: Double) -> Double {
+        let n = min(notes - 1, max(0, Int(x * Double(notes)))), steps = [0, 3, 5, 7, 10]
+        return 220 * pow(2, Double(steps[n % 5] + 12 * (n / 5)) / 12)
+    }
+}

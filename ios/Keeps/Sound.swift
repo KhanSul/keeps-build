@@ -29,6 +29,51 @@ final class FileSound: NSObject, Sounding, AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully ok: Bool) { Task { @MainActor in self.onEnd?() } }
 }
 
+/// A song straight from YouTube, heard while it arrives and never stored.
+/// shortcut: without the equalizer, which needs a file. Saving the song brings it.
+@MainActor
+final class StreamSound: Sounding {
+    private let player: AVPlayer
+    let duration: Double
+    var onEnd: (() -> Void)?
+    /// The stream stopped for good before its end.
+    var onBreak: (() -> Void)?
+    /// Where it is going, until it is there.
+    private var aim: Double?
+    private var watches: [any NSObjectProtocol] = []
+
+    /// Nil when it does not start.
+    init?(_ url: URL, _ seconds: Double) async {
+        let item = AVPlayerItem(url: url)
+        player = AVPlayer(playerItem: item); duration = seconds
+        guard await Self.ready(item) else { return nil }
+        let n = NotificationCenter.default
+        watches = [
+            n.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.onEnd?() } },
+            n.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.onBreak?() } },
+        ]
+    }
+    static func ready(_ item: AVPlayerItem) async -> Bool {
+        for _ in 0..<400 where item.status == .unknown { try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { return false } }
+        return item.status == .readyToPlay
+    }
+    /// Asked to play, but nothing has arrived to be heard yet.
+    var waiting: Bool { player.timeControlStatus == .waitingToPlayAtSpecifiedRate }
+    var broken: Bool { player.currentItem?.status == .failed }
+    var currentTime: Double {
+        get { aim ?? player.currentTime().seconds }
+        set {
+            aim = newValue
+            player.seek(to: CMTime(seconds: newValue, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable [weak self] done in
+                Task { @MainActor in if done { self?.aim = nil } }
+            }
+        }
+    }
+    func play() -> Bool { guard !broken else { return false }; player.play(); return true }
+    func pause() { player.pause() }
+    func stop() { player.pause(); player.replaceCurrentItem(with: nil); watches.forEach(NotificationCenter.default.removeObserver); watches = [] }
+}
+
 /// The song through twenty bands: ten for the headphones, ten for taste. `stop` ends it for good.
 @MainActor
 final class EngineSound: Sounding {

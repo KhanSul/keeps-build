@@ -97,5 +97,15 @@ enum Taste {
         ("Ambient", "lakC34Al6Kd5kidN8Bq0jpdnGUpIw2ctQ"),
     ]
     static let genres = lists.map(\.0)
+    /// Found by typing. YouTube Music is searched for their playlists.
+    static let more = ["Acid jazz", "Acoustic", "Afro house", "Amapiano", "Americana", "Anime", "Arabesque", "Arabic pop", "Azerbaijani pop", "Bachata", "Baroque", "Bass house", "Bedroom pop", "Bhangra", "Big band", "Black metal",
+        "Bluegrass", "Bolero", "Bollywood", "Boogie", "Boom bap", "Bossa nova", "Breakbeat", "Breakcore", "Britpop", "Celtic", "Chillhop", "Chillout", "Chillwave", "Christian", "City pop", "Cloud rap", "Corridos", "Cumbia", "Dance",
+        "Dancehall", "Dark techno", "Darkwave", "Death metal", "Disco", "Doo-wop", "Dream pop", "Drill", "Dub", "Dubstep", "EDM", "Electro swing", "Electronic", "Emo", "Eurobeat", "Eurodance", "Flamenco", "Folk", "French house",
+        "French rap", "Funk", "Future bass", "Garage rock", "German rap", "Glam rock", "Gospel", "Gothic rock", "Grime", "Grunge", "Hard rock", "Hardcore punk", "Hardstyle", "Heavy metal", "Indie folk", "Indie pop", "Industrial",
+        "Instrumental hip-hop", "Italo disco", "J-pop", "J-rock", "Jazz fusion", "Jersey club", "Jungle", "Kizomba", "Krushclub", "Latin trap", "Liquid drum and bass", "Lounge", "Mariachi", "Math rock", "Meditation", "Melodic techno",
+        "Memphis rap", "Merengue", "Metalcore", "Midwest emo", "Minimal techno", "Motown", "Musicals", "Neo soul", "New age", "New wave", "Nu disco", "Opera", "Persian pop", "Phonk", "Piano", "Plugg", "Pop punk", "Post-hardcore",
+        "Post-rock", "Power metal", "Progressive house", "Progressive rock", "Psychedelic rock", "Psytrance", "Punk", "Rage rap", "Reggaeton viejo", "Rockabilly", "Russian pop", "Russian rock", "Salsa", "Samba", "Shoegaze", "Ska",
+        "Sleep", "Slowcore", "Slowed and reverb", "Smooth jazz", "Soft rock", "Soundcloud rap", "Southern rap", "Surf rock", "Swing", "Synth-pop", "Tango", "Tech house", "Thrash metal", "Trance", "Trip-hop", "Tropical house",
+        "Turkish rap", "UK garage", "Ukrainian pop", "Uzbek pop", "Vaporwave", "Video game music", "Vocal trance", "Witch house", "Workout", "World"]
     static func list(_ genre: String) -> String? { lists.first { $0.0 == genre }.map { "RDCLAK5uy_" + $0.1 } }
 }

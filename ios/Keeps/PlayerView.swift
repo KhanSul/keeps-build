@@ -21,7 +21,7 @@ struct PlayerView: View {
                         Button { open = false } label: { Icon(name: "down") }.accessibilityLabel("Close player")
                         Spacer()
                         if let id = t?.id {
-                            let film = player.film != nil || (player.watching && (videos.arriving[id] != nil || videos.problems[id] != nil))
+                            let film = player.film != nil || (player.watching && (videos.finding == id || videos.problems[id] != nil))
                             SwiftUI.Picker("Song or video", selection: Binding(get: { film }, set: { player.watch($0) })) { Text("Song").tag(false); Text("Video").tag(true) }
                                 .pickerStyle(.segmented).labelsHidden().frame(width: 168)
                         }
@@ -29,8 +29,8 @@ struct PlayerView: View {
                         AirPlay().frame(width: 44, height: 44).overlay { Glyph("airplay", 20).allowsHitTesting(false) }
                     }.padding(.horizontal, 10)
                     // The video sits where the cover was, so nothing below it moves.
-                    Cover(id: t?.id, radius: 18).opacity(player.film == nil ? 1 : 0).overlay { saving(t) }.padding(.horizontal, 28).padding(.top, 6)
-                        .overlay { film.padding(.horizontal, 12) }
+                    Cover(id: t?.id, radius: 18).opacity(player.film == nil ? 1 : 0).overlay { finding(t) }.padding(.horizontal, 28).padding(.top, 6)
+                        .overlay { film.overlay(alignment: .bottomLeading) { if let t, player.film != nil, !videos.full { QualityMenu(track: t) } }.padding(.horizontal, 12) }
                 }
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -49,8 +49,8 @@ struct PlayerView: View {
                     Button { player.previous() } label: { Icon(name: "previous", size: 25, fill: true) }.accessibilityLabel("Previous")
                     Spacer()
                     Button { player.toggle() } label: {
-                        Group { if player.loading { ProgressView().tint(Color.ground) } else { Glyph(player.playing ? "pause" : "play", 29, fill: true) } }
-                            .foregroundStyle(Color.ground).frame(width: 74, height: 74).background(Color.ink, in: Circle())
+                        Group { if player.loading || player.waiting { ProgressView().tint(Color.ground) } else { Glyph(player.playing ? "pause" : "play", 29, fill: true) } }
+                            .foregroundStyle(Color.ground).frame(width: 74, height: 74).background(Color.accent, in: Circle())
                     }.accessibilityLabel(player.playing ? "Pause" : "Play")
                     Spacer()
                     Button { player.next() } label: { Icon(name: "next", size: 25, fill: true) }.accessibilityLabel("Next")
@@ -60,20 +60,11 @@ struct PlayerView: View {
                         .accessibilityLabel("Repeat").accessibilityValue(["Off", "All", "One song"][player.repeating.rawValue])
                 }.padding(.horizontal, 20).padding(.top, 10)
                 LazyVStack(spacing: 0) {
-                    let (next, again) = player.coming
-                    let own = next.lowerBound..<max(next.lowerBound, min(next.upperBound, player.grown ?? next.upperBound)), more = own.upperBound..<next.upperBound
-                    if !own.isEmpty { Heading("Up next"); queue(own) }
-                    if !more.isEmpty { Heading("Similar songs"); queue(more) }
+                    let next = player.coming, own = next.prefix { player.isOwn($0) }, more = next.dropFirst(own.count)
+                    if !own.isEmpty { Heading("Up next"); queue(Array(own)) }
+                    if !more.isEmpty { Heading("Similar songs"); queue(Array(more)) }
                     if player.repeating == .off {
-                        Toggle("Go on with similar songs", isOn: Binding(get: { player.goesOn }, set: { player.goesOn = $0 })).tint(.green).font(.keeps(16)).padding(.horizontal, 20).padding(.top, 18)
-                    }
-                    if !again.isEmpty { Heading(player.repeating == .off ? "Earlier in this list" : next.isEmpty ? "Up next, from the start" : "From the start"); queue(again) }
-                    if next.isEmpty, again.isEmpty {
-                        let rest = library.newest.filter { $0.id != t?.id }
-                        if !rest.isEmpty {
-                            Heading("More from your library")
-                            ForEach(rest) { s in SongRow(track: s, swipes: false) { player.play(library.around(s.id, library.newest), from: s.id) } }
-                        }
+                        Toggle("Go on with similar songs", isOn: Binding(get: { player.goesOn }, set: { player.goesOn = $0 })).tint(Color.active).font(.keeps(16)).padding(.horizontal, 20).padding(.top, 18)
                     }
                 }.padding(.bottom, 24)
             }
@@ -125,23 +116,23 @@ struct PlayerView: View {
         }
     }
 
-    /// Over the cover while the video is on its way. The song plays on.
-    @ViewBuilder private func saving(_ t: Track?) -> some View {
-        if let t, player.watching, player.film == nil, videos.arriving[t.id] != nil || videos.problems[t.id] != nil {
+    /// Over the cover while YouTube is asked for the video. The song plays on.
+    @ViewBuilder private func finding(_ t: Track?) -> some View {
+        if let t, player.watching, player.film == nil, videos.finding == t.id || videos.problems[t.id] != nil {
             VStack(spacing: 12) {
                 if let p = videos.problems[t.id] {
                     Text(p).multilineTextAlignment(.center)
                     Button("Try again") { player.watch(true) }.font(.keeps(16, .bold)).underline()
                 } else {
-                    Text("Saving the video, \(Int((videos.arriving[t.id] ?? 0) * 100))%")
-                    ProgressView(value: videos.arriving[t.id] ?? 0).tint(.white).frame(width: 180)
+                    Text("Getting the video")
+                    ProgressView().tint(.white)
                 }
             }.font(.keeps(16, .medium)).foregroundStyle(.white).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
-    private func queue(_ places: Range<Int>) -> some View {
+    private func queue(_ places: [Int]) -> some View {
         ForEach(places, id: \.self) { i in
             if player.queue.indices.contains(i), let s = library.track(player.queue[i]) { SongRow(track: s, remove: { player.skip(i) }, place: "Up next") { player.jump(to: i) } }
         }

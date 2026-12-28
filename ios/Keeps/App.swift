@@ -22,7 +22,7 @@ struct KeepsApp: App {
         WindowGroup {
             Root()
                 .environment(Library.shared).environment(Player.shared).environment(Picker.shared)
-                .tint(Color.ink)
+                .tint(Color.accent)
                 .onOpenURL { url in
                     if url.host() == "add" {
                         let text = url.absoluteString.removingPercentEncoding ?? url.absoluteString
@@ -49,7 +49,8 @@ struct KeepsApp: App {
 extension KeepsApp {
     /// Set on the window, because SwiftUI's own setting does not reach a page that is already open, such as Profile.
     private func dress() {
-        for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { w.overrideUserInterfaceStyle = [.unspecified, .light, .dark][appearance] } }
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { w.overrideUserInterfaceStyle = [1: .light, 2: .dark, Theme.pinkChoice: .light][appearance] ?? .unspecified } }
+        Theme.shared.pink = appearance == Theme.pinkChoice
     }
 }
 
@@ -90,6 +91,7 @@ struct Root: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var place = Place.home
     @State private var adding = false
+    @State private var path = NavigationPath()
     @State private var asking = false
 
     init() {
@@ -103,14 +105,14 @@ struct Root: View {
         @Bindable var picker = picker
         @Bindable var player = player
         ZStack {
-            Color.ground.ignoresSafeArea()
+            Ground()
             TabView(selection: $place) {
                 page(HomeView(), "Home", "home", .home)
                 page(DiscoverView(visible: place == .discover), "Discover", "compass", .discover)
-                page(LibraryView(), "Library", "layers", .library)
+                page(LibraryView(path: $path), "Library", "layers", .library)
                 Color.ground.ignoresSafeArea().tabItem { Label("Add", image: "i.add") }.tag(Place.add)
             }
-            .tint(Color.ink)
+            .tint(Color.accent)
             .sheet(isPresented: $picker.naming) { NewPlaylistView(song: picker.namingSong) }
             .accessibilityHidden(player.open)
             // Add is a button that happens to live in the bar: it opens over whatever is showing.
@@ -122,7 +124,7 @@ struct Root: View {
                     Text(t).multilineTextAlignment(.center).accessibilityIdentifier("toast")
                     if library.undo != nil { Button("Undo") { library.putBack() }.font(.keeps(15, .bold)).underline() }
                 }.font(.keeps(15, .medium)).foregroundStyle(Color.ground)
-                    .padding(.horizontal, 18).padding(.vertical, 12).background(Color.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .padding(.horizontal, 18).padding(.vertical, 12).background(Color.accent, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 8).padding(.horizontal, 20)
                     .allowsHitTesting(library.undo != nil).transition(.opacity).zIndex(4)
             }
@@ -132,7 +134,7 @@ struct Root: View {
         .animation(.snappy(duration: 0.32), value: player.open)
         .animation(.easeOut(duration: 0.18), value: library.toast)
         .fullScreenCover(isPresented: Binding(get: { Videos.shared.full }, set: { Videos.shared.full = $0 })) { VideoView() }
-        .sheet(isPresented: $adding, onDismiss: { library.clearFinished(); library.offered = nil }) { AddView() }
+        .sheet(isPresented: $adding, onDismiss: { library.clearFinished(); library.offered = nil }) { AddView { list in adding = false; place = .library; path = NavigationPath([list.uuidString]) } }
         .sheet(isPresented: $asking) { TastesView(first: true) }
         .onAppear {
             #if DEBUG
@@ -170,7 +172,7 @@ struct Root: View {
                     })
                 HeartButton(song: id).frame(width: 44, height: 44)
                 Button { player.toggle() } label: {
-                    if player.loading { ProgressView().frame(width: 44, height: 44) } else { Icon(name: player.playing ? "pause" : "play", size: 20, fill: true) }
+                    if player.loading || player.waiting { ProgressView().frame(width: 44, height: 44) } else { Icon(name: player.playing ? "pause" : "play", size: 20, fill: true) }
                 }.foregroundStyle(Color.ink).accessibilityLabel(player.playing ? "Pause" : "Play")
             }
             .padding(.leading, 9).padding(.trailing, 6).padding(.vertical, 7)

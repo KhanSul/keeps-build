@@ -13,6 +13,7 @@ struct ProfileView: View {
     @State private var year = false
     @State private var taste = false
     @State private var sound = false
+    @State private var toys = false
 
     var body: some View {
         NavigationStack {
@@ -28,11 +29,12 @@ struct ProfileView: View {
                     row("Your year", "Songs, artists and every month so far") { year = true }
                     row("Your taste", library.saved.genres.map { $0.isEmpty ? nil : $0.prefix(3).joined(separator: ", ") } ?? "Genres and artists for your suggestions") { taste = true }
                     row("Sound", "Equalizer and headphones") { sound = true }
+                    row("Sound toys", "Water out of the speaker, remix, mash two songs") { toys = true }
                     NavigationLink("Move from Spotify") { MoveView() }
                 }
                 Section("Appearance") {
-                    SwiftUI.Picker("Appearance", selection: $appearance) { Text("System").tag(0); Text("Light").tag(1); Text("Dark").tag(2) }.pickerStyle(.segmented).labelsHidden()
-                    Toggle("Cover color in the player", isOn: $coverColor).tint(.green)
+                    SwiftUI.Picker("Appearance", selection: $appearance) { Text("System").tag(0); Text("Light").tag(1); Text("Dark").tag(2); Text("Pink").tag(Theme.pinkChoice) }.pickerStyle(.segmented).labelsHidden()
+                    if appearance != Theme.pinkChoice { Toggle("Cover color in the player", isOn: $coverColor).tint(Color.active) }
                 }
                 Section {
                     NavigationLink { ConnectedApps() } label: {
@@ -64,8 +66,9 @@ struct ProfileView: View {
             .fullScreenCover(isPresented: $year) { YearView() }
             .sheet(isPresented: $taste) { TastesView() }
             .sheet(isPresented: $sound) { SoundView() }
+            .sheet(isPresented: $toys) { ToysView() }
             .task { backup = library.backup() }
-            .scrollIndicators(.hidden).navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
+            .scrollIndicators(.hidden).rosy().navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(.keeps(17, .medium)) } }
             .confirmationDialog("Remove all downloads? Your library, favorites and playlists stay.", isPresented: $clearing, titleVisibility: .visible) {
                 Button("Remove all downloads", role: .destructive) { library.offload(library.tracks.map(\.id)) }
@@ -132,7 +135,7 @@ struct ConnectedApps: View {
             if !off.isEmpty { Section("Not connected") { ForEach(off) { row($0, false) } } }
         }
         .font(.keeps(17)).foregroundStyle(Color.ink)
-        .scrollIndicators(.hidden).navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)
+        .scrollIndicators(.hidden).rosy().navigationTitle("Connected apps").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $signingIn) { SignInView() }
     }
 
@@ -165,7 +168,7 @@ struct Connect: ButtonStyle {
     let on: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.keeps(15, .medium)).lineLimit(1).fixedSize().padding(.horizontal, 14).frame(minHeight: 34)
-            .foregroundStyle(on ? Color.soft : Color.ground).background(on ? Color.clear : Color.ink, in: Capsule())
+            .foregroundStyle(on ? Color.soft : Color.ground).background(on ? Color.clear : Color.accent, in: Capsule())
             .overlay { if on { Capsule().strokeBorder(Color.line) } }.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

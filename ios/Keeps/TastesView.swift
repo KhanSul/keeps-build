@@ -11,6 +11,9 @@ struct TastesView: View {
     @State private var found: [Artist] = []
     @State private var searching = false
     @State private var note: String?
+    @State private var genre = ""
+    @State private var asking: String?
+    @State private var lost: String?
 
     var body: some View {
         NavigationStack {
@@ -19,11 +22,16 @@ struct TastesView: View {
                     Text(first ? "What do you like?" : "Your taste").font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader).padding(.horizontal, 20).padding(.top, 20)
                     Text("It shapes Discover and New for you. Change it any time in Profile.").foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.top, 6)
                     Heading("Genres")
+                    SearchField(prompt: "Find or add any genre", text: $genre, busy: asking != nil) { if let g = shown.first, !typed.isEmpty { if !genres.contains(g) { Task { await add(g) } } } else if !typed.isEmpty { Task { await add(typed) } } }
+                        .onChange(of: genre) { lost = nil }
+                    if let lost { Text(lost).foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.top, 8) }
                     Flow(spacing: 8) {
-                        ForEach(Taste.genres, id: \.self) { g in
-                            Chip(name: g, on: genres.contains(g)) { if let i = genres.firstIndex(of: g) { genres.remove(at: i) } else { genres.append(g) } }
+                        ForEach(shown, id: \.self) { g in
+                            Chip(name: g, on: genres.contains(g)) { if let i = genres.firstIndex(of: g) { genres.remove(at: i) } else { Task { await add(g) } } }
                         }
-                    }.padding(.horizontal, 20)
+                        // Anything that has music on YouTube can be a genre.
+                        if !typed.isEmpty, !shown.contains(where: { $0.localizedCaseInsensitiveCompare(typed) == .orderedSame }) { Chip(name: "Add \u{201C}\(typed)\u{201D}", on: false) { Task { await add(typed) } } }
+                    }.padding(.horizontal, 20).padding(.top, 12)
                     Heading("Favorite artists")
                     if !artists.isEmpty {
                         Flow(spacing: 8) { ForEach(artists) { a in Chip(name: a.name, on: true) { artists.removeAll { $0.id == a.id } } } }.padding(.horizontal, 20).padding(.bottom, 8)
@@ -43,7 +51,7 @@ struct TastesView: View {
                 }.padding(.bottom, 40)
             }
             .scrollDismissesKeyboard(.immediately)
-            .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
+            .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(first ? "Skip" : "Cancel") { if first { library.taste(genres: [], artists: []); Weekly.shared.refresh() }; dismiss() }.font(.keeps(17)) }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") {
@@ -52,6 +60,24 @@ struct TastesView: View {
                 }.font(.keeps(17, .bold)) }
             }
         }.interactiveDismissDisabled(first)
+    }
+
+    private var typed: String { genre.trimmingCharacters(in: .whitespaces) }
+    /// The chosen ones first. While typing, only what fits.
+    private var shown: [String] {
+        if typed.isEmpty { return genres.filter { !Taste.genres.contains($0) } + Taste.genres }
+        var used = Set<String>()
+        return (genres + Taste.genres + Taste.more).filter { $0.localizedStandardContains(typed) && used.insert($0).inserted }
+    }
+
+    /// A genre without a list of its own must have music on YouTube, or Discover would stay empty for it.
+    private func add(_ g: String) async {
+        guard asking == nil, !genres.contains(g) else { return }
+        if Taste.list(g) == nil {
+            asking = g; defer { asking = nil }
+            do { if try await YouTubeClient.shared.genre(g).isEmpty { lost = "YouTube Music has nothing called \(g)."; return } } catch { lost = error.localizedDescription; return }
+        }
+        genres.append(g); genre = ""
     }
 
     private func search() async {
@@ -73,7 +99,7 @@ struct Chip: View {
     var body: some View {
         Button(action: tap) {
             Text(name).font(.keeps(16, .medium)).lineLimit(1).padding(.horizontal, 16).frame(minHeight: 44)
-                .foregroundStyle(on ? Color.ground : Color.ink).background(on ? Color.ink : Color.raised, in: Capsule())
+                .foregroundStyle(on ? Color.ground : Color.ink).background(on ? Color.accent : Color.raised, in: Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

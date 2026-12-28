@@ -20,7 +20,7 @@ struct AlbumTile: View {
             VStack(alignment: .leading, spacing: 3) {
                 WebCover(url: album.art, radius: 12).frame(width: 150)
                     .overlay(alignment: .bottomTrailing) {
-                        if library.has(album) { Glyph("tick", 13).foregroundStyle(Color.ground).frame(width: 28, height: 28).background(Color.ink, in: Circle()).padding(8).accessibilityElement().accessibilityLabel("In your library") }
+                        if library.has(album) { Glyph("tick", 13).foregroundStyle(Color.ground).frame(width: 28, height: 28).background(Color.accent, in: Circle()).padding(8).accessibilityElement().accessibilityLabel("In your library") }
                     }
                 Text(album.title).font(.keeps(15, .medium)).padding(.top, 5)
                 Text([album.artist, album.year ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.keeps(13)).foregroundStyle(Color.soft)
@@ -46,11 +46,6 @@ struct ArtistShelf: View {
     }
 }
 
-private struct Back: View {
-    @Environment(\.dismiss) private var dismiss
-    var body: some View { Button { dismiss() } label: { Icon(name: "left") }.accessibilityLabel("Back").padding(.horizontal, 8) }
-}
-
 struct AlbumView: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
@@ -59,9 +54,8 @@ struct AlbumView: View {
     @State private var problem: String?
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
+        Pinned { ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                Back()
                 WebCover(url: album.art, radius: 22).frame(width: 236).frame(maxWidth: .infinity)
                 Text(album.title).font(.keeps(30, .bold)).padding(.horizontal, 20).padding(.top, 20)
                 Text(([album.artist, album.year ?? ""].filter { !$0.isEmpty } + (songs.isEmpty ? [] : [songs.count.songs])).joined(separator: ", ")).font(.keeps(15)).foregroundStyle(Color.soft).padding(.horizontal, 20)
@@ -69,8 +63,8 @@ struct AlbumView: View {
                 if let problem { Text(problem).foregroundStyle(Color.soft).padding(20) } else if songs.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(30) }
                 LazyVStack(spacing: 0) { ForEach(songs) { ItemRow(item: $0, among: songs) } }
             }.padding(.bottom, 20)
-        }
-        .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).toolbar(.hidden, for: .navigationBar)
+        } }
+        .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }.toolbar(.hidden, for: .navigationBar)
         .task { do { songs = try await YouTubeClient.shared.list(album.list).items } catch { problem = error.localizedDescription } }
     }
 
@@ -108,9 +102,8 @@ struct ArtistView: View {
     @State private var problem: String?
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
+        Pinned { ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                Back()
                 WebCover(url: artist.art, radius: 80).frame(width: 160).frame(maxWidth: .infinity)
                 Text(artist.name).font(.keeps(30, .bold)).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.top, 16)
                 if let page {
@@ -118,8 +111,8 @@ struct ArtistView: View {
                     if page.albums.isEmpty, page.songs.isEmpty, page.singles.isEmpty { Text("YouTube Music has no songs by \(artist.name).").foregroundStyle(Color.soft).padding(20) }
                 } else if let problem { Text(problem).foregroundStyle(Color.soft).padding(20) } else { ProgressView().frame(maxWidth: .infinity).padding(30) }
             }.padding(.bottom, 20)
-        }
-        .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).toolbar(.hidden, for: .navigationBar)
+        } }
+        .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }.toolbar(.hidden, for: .navigationBar)
         .task { do { page = try await YouTubeClient.shared.artist(artist) } catch { problem = error.localizedDescription } }
     }
 }

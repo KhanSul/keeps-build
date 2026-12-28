@@ -12,9 +12,9 @@ struct Backdrop: View {
 
     var body: some View {
         let _ = library.coverRound   // looks again when a cover arrives
-        let tint = on ? player.current.flatMap { Covers.tint($0) } : nil
+        let tint = on && !Theme.shared.pink ? player.current.flatMap { Covers.tint($0) } : nil
         ZStack {
-            Color.ground
+            if top { Color.ground } else { Ground() }
             if let tint {
                 let first = tint.color(scheme, 1)
                 if top { first } else { LinearGradient(stops: [.init(color: first, location: 0), .init(color: tint.color(scheme, 0), location: 0.55)], startPoint: .top, endPoint: .bottom) }

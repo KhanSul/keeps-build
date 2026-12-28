@@ -25,7 +25,7 @@ struct MoveView: View {
             if let data { found(data) } else if moves > 0 { started } else { steps }
         }.id(moves)
         .font(.keeps(17)).foregroundStyle(Color.ink)
-        .scrollIndicators(.hidden).navigationTitle("Bring your Spotify").navigationBarTitleDisplayMode(.inline)
+        .scrollIndicators(.hidden).rosy().navigationTitle("Bring your Spotify").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip, .json, .folder, .commaSeparatedText, .tabSeparatedText, .plainText], allowsMultipleSelection: true) { r in
             if case .success(let files) = r { Task { await read(files) } }
         }
@@ -83,7 +83,7 @@ struct MoveView: View {
     private func step(_ n: Int, _ title: String, _ words: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Text("\(n)").font(.keeps(15, .bold))
-                .foregroundStyle(Color.ground).frame(width: 30, height: 30).background(Color.ink, in: Circle())
+                .foregroundStyle(Color.ground).frame(width: 30, height: 30).background(Color.accent, in: Circle())
             VStack(alignment: .leading, spacing: 4) { Text(title).font(.keeps(17, .medium)); Text(words).font(.keeps(15)).foregroundStyle(Color.soft) }
         }.padding(.vertical, 4)
     }
@@ -96,14 +96,14 @@ struct MoveView: View {
     @ViewBuilder private func found(_ d: SpotifyData) -> some View {
         if !d.liked.isEmpty || !d.albums.isEmpty {
             Section {
-                if !d.liked.isEmpty { Toggle(isOn: $liked) { line("Liked songs", d.liked.count.songs + ", to Favorites") }.tint(.green) }
-                if !d.albums.isEmpty { Toggle(isOn: $albums) { line("Saved albums", d.albums.count == 1 ? "1 album" : "\(d.albums.count) albums") }.tint(.green) }
+                if !d.liked.isEmpty { Toggle(isOn: $liked) { line("Liked songs", d.liked.count.songs + ", to Favorites") }.tint(Color.active) }
+                if !d.albums.isEmpty { Toggle(isOn: $albums) { line("Saved albums", d.albums.count == 1 ? "1 album" : "\(d.albums.count) albums") }.tint(Color.active) }
             }
         }
         if !d.lists.isEmpty {
             Section("Playlists") {
                 ForEach(d.lists) { l in
-                    Toggle(isOn: Binding(get: { lists.contains(l.id) }, set: { if $0 { lists.insert(l.id) } else { lists.remove(l.id) } })) { line(l.name, l.songs.count.songs) }.tint(.green)
+                    Toggle(isOn: Binding(get: { lists.contains(l.id) }, set: { if $0 { lists.insert(l.id) } else { lists.remove(l.id) } })) { line(l.name, l.songs.count.songs) }.tint(Color.active)
                 }
             }
         }
@@ -111,7 +111,7 @@ struct MoveView: View {
         let any = songs > 0 || (albums && !d.albums.isEmpty)
         if any {
             Section {
-                Toggle(isOn: $download) { line("Download the songs now", "Off: they are listed, and each one downloads when you play it") }.tint(.green)
+                Toggle(isOn: $download) { line("Download the songs now", "Off: they are listed, and each one downloads when you play it") }.tint(Color.active)
             }
         }
         Section {
@@ -123,7 +123,7 @@ struct MoveView: View {
                 if !d.tube.isEmpty { Text("Your YouTube listening is saved for Your year. The file does not say how long each song played, so each counts as 3 minutes.") }
                 if songs > 0 { Text(download ? "The songs come from YouTube and take about \((songs * 3_500_000).fileSize). Use Wi-Fi, or they come over mobile data." : "The songs come from YouTube.") }
             }.font(.keeps(14))
-        }.tint(Color.ink)
+        }.tint(Color.accent)
     }
 
     private func line(_ a: String, _ b: String) -> some View {

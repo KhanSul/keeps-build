@@ -2,7 +2,7 @@ import SwiftUI
 import AVKit
 import Observation
 
-/// Videos saved next to their songs, for watching without internet. Only made when asked for.
+/// Videos play straight from YouTube, in a size of choice. One can also be saved next to its song, for watching without internet.
 /// shortcut: a video downloads while Keeps is open and starts over if that is cut off. Move it into `Downloads` if that becomes a problem.
 @MainActor @Observable
 final class Videos {
@@ -18,6 +18,17 @@ final class Videos {
     private(set) var here: Set<String>
     private(set) var arriving: [String: Double] = [:]
     private(set) var problems: [String: String] = [:]
+    /// The song whose video YouTube is being asked for.
+    private(set) var finding: String?
+    /// The picture sizes there are, by song.
+    private(set) var heights: [String: [Int]] = [:]
+    /// The size wished for, in lines. 0 leaves it to iOS, which goes by the connection.
+    var quality = UserDefaults.standard.integer(forKey: "videoQuality") { didSet { UserDefaults.standard.set(quality, forKey: "videoQuality") } }
+    /// A song whose video comes from YouTube although it is saved, because another size was chosen.
+    var online: String?
+    @ObservationIgnored private var ids: [String: String] = [:]
+    /// AVFoundation does not hold on to it.
+    @ObservationIgnored private var sizer: OneSize?
     /// The video fills the screen.
     var full = false
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
@@ -31,9 +42,33 @@ final class Videos {
     var bytes: Int { here.reduce(0) { $0 + Files.size(Self.file($1)) } }
 
     func delete(_ id: String) {
+        let wasHere = here.contains(id)
         tasks[id]?.cancel(); here.remove(id); problems[id] = nil
-        if Player.shared.current == id, Player.shared.film != nil { Player.shared.watch(false) }
+        if Player.shared.current == id, Player.shared.film != nil, wasHere, online != id { Player.shared.watch(false) }
         try? FileManager.default.removeItem(at: Self.file(id))
+    }
+
+    /// The stream of a song's video, or nil with the reason in `problems`.
+    func find(_ t: Track) async -> YouTubeClient.Live? {
+        finding = t.id; problems[t.id] = nil
+        defer { if finding == t.id { finding = nil } }
+        do {
+            let v: String
+            if let known = ids[t.id] { v = known } else { v = try await YouTubeClient.shared.video(of: t); ids[t.id] = v }
+            let l = try await YouTubeClient.shared.live(v)
+            guard !l.manifest.heights.isEmpty else { throw Trouble(text: "YouTube has no video of this song.", final: true) }
+            heights[t.id] = l.manifest.heights
+            return l
+        } catch { if !(error is CancellationError) { problems[t.id] = error.localizedDescription }; return nil }
+    }
+    func failed(_ id: String) { problems[id] = "The video did not start." }
+
+    /// What a player opens: the list as YouTube gives it, or one with only the chosen size in it.
+    func asset(_ l: YouTubeClient.Live) -> AVURLAsset {
+        guard let text = l.manifest.only(quality == 0 ? nil : quality) else { return AVURLAsset(url: l.url) }
+        let one = OneSize(text), a = AVURLAsset(url: OneSize.url)
+        a.resourceLoader.setDelegate(one, queue: .main); sizer = one
+        return a
     }
 
     func save(_ t: Track) {
@@ -45,11 +80,10 @@ final class Videos {
             defer { UIApplication.shared.endBackgroundTask(hold); tasks[t.id] = nil; arriving[t.id] = nil }
             do {
                 try await fetch(t)
-                here.insert(t.id)
-                let p = Player.shared
-                if p.watching, p.current == t.id { p.watch(true) } else { Library.shared.say("Saved the video of \(t.title)") }
+                here.insert(t.id); if Player.shared.film != nil { online = t.id }   // what plays now plays on
+                Library.shared.say("Saved the video of \(t.title)")
             } catch {
-                if !Task.isCancelled { problems[t.id] = error is URLError ? "The internet connection was lost." : (error as? Trouble)?.text ?? "The video could not be saved." }
+                if !Task.isCancelled { Library.shared.say(error is URLError ? "The internet connection was lost." : (error as? Trouble)?.text ?? "The video could not be saved.") }
             }
         }
     }
@@ -57,7 +91,7 @@ final class Videos {
     /// YouTube keeps picture and sound apart, so both are fetched and put into one file.
     private func fetch(_ t: Track) async throws {
         let yt = YouTubeClient.shared, v = try await yt.video(of: t)
-        let picture = try await yt.stream(v, video: true), sound = try await yt.stream(v)
+        let picture = try await yt.stream(v, video: quality == 0 ? 720 : quality), sound = try await yt.stream(v)
         let work = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
@@ -91,6 +125,41 @@ final class Videos {
         }
         guard let out = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough) else { throw broken }
         try await out.export(to: to, as: .mp4)
+    }
+}
+
+/// Hands AVPlayer a streaming list written here. What the list points to comes from YouTube as always.
+private final class OneSize: NSObject, AVAssetResourceLoaderDelegate {
+    static let url = URL(string: "keeps-list://video.m3u8")!
+    private let list: Data
+    init(_ text: String) { list = Data(text.utf8) }
+    func resourceLoader(_ l: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource r: AVAssetResourceLoadingRequest) -> Bool {
+        guard r.request.url?.scheme == Self.url.scheme else { return false }
+        r.contentInformationRequest?.contentType = "public.m3u-playlist"
+        r.contentInformationRequest?.contentLength = Int64(list.count)
+        r.dataRequest?.respond(with: list); r.finishLoading()
+        return true
+    }
+}
+
+/// The picture size and saving, on the video itself.
+struct QualityMenu: View {
+    let track: Track
+    private let videos = Videos.shared
+    var body: some View {
+        let sizes = videos.heights[track.id] ?? [], here = videos.here.contains(track.id), saved = here && videos.online != track.id
+        let shown = saved ? "Saved" : videos.quality == 0 ? "Auto" : "\(Manifest.nearest(videos.quality, sizes) ?? videos.quality)p"
+        Menu {
+            SwiftUI.Picker("Quality", selection: Binding(get: { saved ? -1 : videos.quality == 0 ? 0 : Manifest.nearest(videos.quality, sizes) ?? 0 }, set: { Player.shared.size($0) })) {
+                Text("Auto").tag(0); ForEach(sizes, id: \.self) { Text("\($0)p").tag($0) }
+            }
+            if videos.arriving[track.id] != nil { Button("Stop saving") { videos.delete(track.id) } }
+            else if here { Button("Delete the saved video", role: .destructive) { videos.delete(track.id) } }
+            else { Button("Save video on this iPhone", image: ImageResource(name: "i.download", bundle: .main)) { videos.save(track) } }
+        } label: {
+            HStack(spacing: 6) { Text(videos.arriving[track.id].map { "Saving \(Int($0 * 100))%" } ?? shown).font(.keeps(14, .bold)); Glyph("down", 9) }
+                .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 34).background(.black.opacity(0.55), in: Capsule()).padding(8).contentShape(Rectangle())
+        }.accessibilityLabel("Video quality").accessibilityValue(shown).task(id: track.id) { if videos.heights[track.id] == nil { _ = await videos.find(track) } }
     }
 }
 
@@ -138,6 +207,7 @@ struct VideoView: View {
                     Text(t?.title ?? "").font(.keeps(17, .bold)); Text(t?.artist ?? "").font(.keeps(14)).opacity(0.8)
                 }.lineLimit(1)
                 Spacer()
+                if let t = player.current.flatMap({ library.track($0) }) { QualityMenu(track: t) }
                 AirPlay().frame(width: 44, height: 44).overlay { Glyph("airplay", 20).allowsHitTesting(false) }
             }
             Spacer()

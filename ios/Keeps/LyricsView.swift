@@ -58,7 +58,7 @@ struct LyricsView: View {
                 else if let problem { VStack(spacing: 16) { note(problem).fixedSize(horizontal: false, vertical: true); Button("Try again") { self.problem = nil; tries += 1 }.buttonStyle(Pill()) } }
                 else if let found {
                     if !found.lines.isEmpty { timed(found.lines).id(key) }
-                    else if let text = found.plain { ScrollView { Text(text).font(.keeps(20, .medium)).lineSpacing(7).frame(maxWidth: .infinity, alignment: .leading).padding(24) }.id(key) }
+                    else if let text = found.plain { ScrollView(showsIndicators: false) { Text(text).font(.keeps(20, .medium)).lineSpacing(7).frame(maxWidth: .infinity, alignment: .leading).padding(24) }.id(key) }
                     else { note(found.instrumental ? "This song is instrumental" : "No lyrics found for this song") }
                 } else { wait }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

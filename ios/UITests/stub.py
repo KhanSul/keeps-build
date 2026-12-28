@@ -37,7 +37,10 @@ SONGS = {
 
 # only in genre playlists, so the weekly mix has songs that are new
 GENRE = {f"genresong{n:02}": {**SONGS[f"keepsong{n:03}"], "id": f"genresong{n:02}", "title": f"New song {n}", "artist": f"New artist {n}"} for n in range(1, 9)}
-ALL = SONGS | GENRE
+# 44 minutes long and never downloaded, only streamed
+LONG = {"longsong001": {**SONGS["keepsong001"], "id": "longsong001", "title": "Long Mix", "artist": "Somebody Else", "seconds": 2640}}
+ALL = SONGS | GENRE | LONG
+CHUNK, SCREENS = 6, {240: (426, 200000), 360: (640, 500000), 720: (1280, 1500000), 1080: (1920, 4000000)}
 
 
 VIDEO = (FIXTURES / "v.mp4").read_bytes()
@@ -130,6 +133,33 @@ def thumbnails(base, song):
     return {"thumbnails": [{"url": url, "width": s, "height": s} for s in (60, 544)]}
 
 
+def hls(base, song, name):
+    """YouTube's streaming list: the sound, which goes round in one short piece, and the picture in several sizes."""
+    at = f"{base}/hls/{song['id']}"
+    if name == "master":
+        lines = [f'#EXT-X-MEDIA:URI="{at}/sound.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,AUTOSELECT=YES']
+        for height, (width, rate) in SCREENS.items():
+            lines += [f'#EXT-X-STREAM-INF:BANDWIDTH={rate},CODECS="avc1.4D401F,mp4a.40.2",RESOLUTION={width}x{height},FRAME-RATE=30,AUDIO="234",CLOSED-CAPTIONS=NONE', f"{at}/{height}.m3u8"]
+        return "\n".join(["#EXTM3U", "#EXT-X-INDEPENDENT-SEGMENTS"] + lines) + "\n"
+    if name == "sound":
+        pieces = [(CHUNK, f"a.ts?n={n}") for n in range(round(song["seconds"] / CHUNK))]
+    else:
+        found = re.findall(r"#EXTINF:([\d.]+),\s+(\S+)", (FIXTURES / "v.m3u8").read_text())
+        pieces = [(float(s), f) for _ in range(song["seconds"] // 44 + 1) for s, f in found]
+    out = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-TARGETDURATION:20"]
+    for n, (seconds, file) in enumerate(pieces):
+        out += (["#EXT-X-DISCONTINUITY"] if n and (name == "sound" or file == "v0.ts") else []) + [f"#EXTINF:{seconds:.3f},", f"{at}/{file}"]
+    return "\n".join(out + ["#EXT-X-ENDLIST"]) + "\n"
+
+
+def genre_lists(query):
+    """Playlists named after a genre. Nobody made one for nonsense."""
+    if "nonsense" in query.casefold():
+        return nest([])
+    return nest([{"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": runs(query + " hits")}}],
+                  "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_any"}}}}])
+
+
 def nest(items):
     return {"contents": {"tabbedRenderer": {"tabs": [{"tabRenderer": {"content": {
         "sectionListRenderer": {"contents": [{"shelfRenderer": {"contents": items}}]}}}}]}}}
@@ -217,7 +247,7 @@ def radio(base, first):
 
 def search(base, query):
     q = query.casefold()
-    found = [s for s in SONGS.values()
+    found = [s for s in (SONGS | LONG).values()
              if q in f"{s['title']} {s['artist']} {s['title']}".casefold()]
     return rows(base, found or SONGS.values())
 
@@ -240,13 +270,13 @@ def player(base, video, visitor):
 
     return {
         "playabilityStatus": {"status": "OK"},
-        "videoDetails": {"videoId": video, "author": song["artist"], "lengthSeconds": "60",
+        "videoDetails": {"videoId": video, "author": song["artist"], "lengthSeconds": str(song["seconds"]),
                          "title": f"{song['artist']} - {song['title']} (Official Video)"},
-        "streamingData": {"expiresInSeconds": "21540", "adaptiveFormats": [
+        "streamingData": {"expiresInSeconds": "21540", "hlsManifestUrl": f"{base}/hls/{video}/master.m3u8", "adaptiveFormats": [
             fmt(139, 'audio/mp4; codecs="mp4a.40.5"', 50000, url + "&itag=139"),
             fmt(140, 'audio/mp4; codecs="mp4a.40.2"', 130000, url),
-            {**fmt(136, 'video/mp4; codecs="avc1.4D401F"', 900000, url + "&itag=136", len(VIDEO)), "height": 720},
-            {**fmt(137, 'video/mp4; codecs="avc1.640028"', 1900000, url + "&itag=137", 5), "height": 1080},
+            {**fmt(136, 'video/mp4; codecs="avc1.4D401F"', 900000, url + "&itag=136", len(VIDEO)), "width": 1280, "height": 720},
+            {**fmt(137, 'video/mp4; codecs="avc1.640028"', 1900000, url + "&itag=137", len(VIDEO)), "width": 1920, "height": 1080},
             fmt(251, 'audio/webm; codecs="opus"', 140000, url + "&itag=251"),
         ]},
     }
@@ -291,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(radio(base, data.get("videoId")))
         elif path == "/youtubei/v1/search":
             only = data.get("params")
+            if str(only).startswith("EgeKAQQoA"):
+                return self.reply(genre_lists(data.get("query", "")))
             self.reply(nest([found_artist(base)]) if only == ARTISTS_ONLY else found_album(base) if only == ALBUMS_ONLY else search(base, data.get("query", "")))
         elif path == "/youtubei/v1/browse" and data.get("browseId") == "UCmarlo":
             self.reply(artist_page(base))
@@ -341,6 +373,10 @@ class Handler(BaseHTTPRequestHandler):
         cover = re.fullmatch(r"/img/(\w+)\.jpg", url.path)
         if cover and cover[1] in ALL:
             self.reply(ALL[cover[1]]["cover"], "image/jpeg")
+        elif (stream := re.fullmatch(r"/hls/(\w+)/(\w+)\.(m3u8|ts)", url.path)) and stream[1] in ALL:
+            if stream[3] == "ts":
+                return self.reply((FIXTURES / f"{stream[2]}.ts").read_bytes(), "video/mp2t")
+            self.reply(hls(f"http://localhost:{self.server.server_port}", ALL[stream[1]], stream[2]).encode(), "application/vnd.apple.mpegurl")
         elif url.path == "/videoplayback" and query.get("id") in ALL:
             self.media(query)
         else:
@@ -348,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def media(self, query):
         song = ALL[query["id"]]
-        body = VIDEO if query.get("itag") == "136" else song["audio"]
+        body = VIDEO if query.get("itag") in ("136", "137") else song["audio"]
         size = len(body)
         asked = re.fullmatch(r"(\d+)-(\d+)", query.get("range", ""))
         if not asked:

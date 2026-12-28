@@ -29,13 +29,13 @@ struct SoundView: View {
                     SwiftUI.Picker("Headphones", selection: $sound.headphones) {
                         Text("None").tag("none")
                         ForEach(Tones.models, id: \.id) { Text($0.name).tag($0.id) }
-                    }.pickerStyle(.menu).labelsHidden().tint(Color.ink).frame(minHeight: 44).padding(.horizontal, 8)
+                    }.pickerStyle(.menu).labelsHidden().tint(Color.accent).frame(minHeight: 44).padding(.horizontal, 8)
                     note("These curves even out the average measured sound of one model toward a neutral target. Each suits only that model, so choose None for other headphones or the speaker. AirPods already tune themselves, so this is optional.")
                     note("Curves from AutoEq by Jaakko Pasanen (MIT), with measurements by crinacle, Rtings and oratory1990.")
                     note("Works for songs, not for videos.")
                 }.padding(.bottom, 30)
             }
-            .foregroundStyle(Color.ink).background(Color.ground)
+            .foregroundStyle(Color.ink).background { Ground() }
             .navigationTitle("Sound").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.font(.keeps(17, .medium)) } }
         }.presentationBackground(Color.ground)

@@ -181,7 +181,7 @@ struct ArtEditor: View {
     private func slider(_ name: String, _ v: Binding<Double>) -> some View {
         HStack(spacing: 14) {
             Text(name).font(.keeps(15, .bold)).frame(width: 82, alignment: .leading)
-            Slider(value: v, in: 0...1).tint(Color.ink).accessibilityLabel(name)
+            Slider(value: v, in: 0...1).tint(Color.accent).accessibilityLabel(name)
         }.padding(.horizontal, 20).padding(.top, 14)
     }
     private func icon(_ n: String?) -> some View {

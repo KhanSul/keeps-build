@@ -13,6 +13,8 @@ final class Player: NSObject {
     private(set) var playing = false
     private(set) var loading = false
     private(set) var time: Double = 0
+    /// Playing, but the stream has to catch up first.
+    private(set) var waiting = false
     var shuffled = false
     var repeating = Repeat.off
     var current: String? { queue.indices.contains(index) ? queue[index] : nil }
@@ -23,8 +25,10 @@ final class Player: NSObject {
     /// The big player is up.
     var open = false
     var duration: Double { film != nil ? filmLength : audio?.duration ?? current.flatMap { Library.shared.track($0)?.duration } ?? 0 }
-    /// Places in the queue in the order they come: after this song, then from the start again.
-    var coming: (next: Range<Int>, again: Range<Int>) { queue.isEmpty ? (0..<0, 0..<0) : (index + 1..<queue.count, 0..<index) }
+    /// Places in the queue in the order they really come. The list goes round only when it is set to repeat.
+    var coming: [Int] { queue.isEmpty ? [] : Array(index + 1..<queue.count) + (repeating == .all ? Array(0..<index) : []) }
+    /// Chosen by the person, not one of the similar songs.
+    func isOwn(_ place: Int) -> Bool { grown.map { place < $0 } ?? true }
     /// The place from which on Keeps itself added songs that go well with the last one.
     private(set) var grown: Int?
     /// Whether it does that.
@@ -52,6 +56,8 @@ final class Player: NSObject {
     @ObservationIgnored private var resumeAfterCall = false
     /// Songs put after the current one by hand, so the second lands behind the first.
     @ObservationIgnored private var lined = (after: "", count: 0)
+    /// Where a stream last broke off, so it is not begun again and again at the same place.
+    @ObservationIgnored private var broken = (id: "", at: 0.0)
 
     private override init() {
         super.init()
@@ -77,6 +83,10 @@ final class Player: NSObject {
             let item = note.object as? AVPlayerItem
             MainActor.assumeIsolated { if let self, let item, item === self.film?.currentItem { self.ended() } }
         }
+        n.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated { if let self, let item, item === self.film?.currentItem { self.broke() } }
+        }
         n.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let why = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             // Headphones came out: go quiet, as every music app does.
@@ -98,27 +108,36 @@ final class Player: NSObject {
     func play(_ ids: [String], from id: String? = nil, shuffle: Bool? = nil) {
         guard !ids.isEmpty else { return }
         if let shuffle { shuffled = shuffle }
-        original = ids; grown = nil; lined = ("", 0); choice += 1
+        // Songs put next by hand still come next.
+        let kept = lined.after == current ? Array(queue.dropFirst(index + 1).prefix(lined.count)) : []
+        original = ids; grown = nil; choice += 1
         let first = id ?? (shuffled ? ids.randomElement()! : ids[0])
         if shuffled { queue = [first] + ids.filter { $0 != first }.shuffled(); index = 0 }
         else { queue = ids; index = ids.firstIndex(of: first) ?? 0 }
+        queue.insert(contentsOf: kept, at: index + 1); original.insert(contentsOf: kept, at: (original.firstIndex(of: first) ?? 0) + 1); lined = (first, kept.count)
         Task { await load(autoplay: true) }
     }
 
-    /// Goes from cover to video or back, at the same moment of the song. A video that is not here is saved first, while the song plays on.
+    /// Goes from cover to video or back, at the same moment of the song. The song plays on while YouTube is asked for the video.
     func watch(_ on: Bool) {
         watching = on
-        guard let id = current, let t = Library.shared.track(id) else { return }
-        if on, !Videos.shared.here.contains(id) { Videos.shared.save(t); return }
-        let go = playing || loading, at = time
-        if on != (film != nil) { Task { await load(autoplay: go, at: at) } }
+        guard let id = current, let t = Library.shared.track(id), on != (film != nil) else { return }
+        Task {
+            if on, !Videos.shared.here.contains(id), await Videos.shared.find(t) == nil { return }
+            if watching == on, current == id, on != (film != nil) { await load(autoplay: playing || loading, at: time) }
+        }
+    }
+
+    /// Another picture size, from the same moment on. A saved video has one size, so any other comes from YouTube.
+    func size(_ height: Int) {
+        Videos.shared.quality = height; Videos.shared.online = current
+        if film != nil { Task { await load(autoplay: playing || loading, at: time) } }
     }
 
     /// Plays a song's video in the big player.
     func watch(_ t: Track, among ids: [String]) {
         watching = true; open = true
         play(ids.contains(t.id) ? ids : [t.id], from: t.id)   // a visitor is not among the songs of the library
-        if !Videos.shared.here.contains(t.id) { Videos.shared.save(t) }
     }
 
     func playNext(_ id: String) {
@@ -169,7 +188,12 @@ final class Player: NSObject {
         let new = Library.shared.visit(Array(found.filter { $0.videoId.map { !queue.contains("yt_" + $0) } ?? false }.prefix(25)))
         guard let first = new.first else { return }
         grown = grown ?? queue.count; queue += new; original += new; store()
-        _ = await Library.shared.ensureHere(first)
+        await prepare(first)
+    }
+
+    /// Has the next song ready before this one ends, so playback carries on with the screen locked. For a visitor, only its link.
+    private func prepare(_ id: String) async {
+        if Library.shared.isGuest(id), let v = Library.shared.track(id)?.videoId { _ = try? await YouTubeClient.shared.live(v) } else { _ = await Library.shared.ensureHere(id) }
     }
     private func shrink() {
         guard let g = grown else { return }
@@ -205,6 +229,8 @@ final class Player: NSObject {
 
     func play() {
         if let s = sleepAt, s <= .now { sleepAt = nil }   // ran out while nothing played
+        Toys.shared.quiet()
+        if dead { broken = ("", 0); playing = true; broke(); return }   // broke off while paused
         guard film != nil || audio != nil else { Task { await load(autoplay: true, at: time) }; return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -222,11 +248,11 @@ final class Player: NSObject {
     }
     private func fresh(_ t: Track?) { note(); hearing = t; heard = 0; noted = 0; counted = false }
 
-    func pause() { note(); audio?.pause(); film?.pause(); playing = false; timer?.invalidate(); tick(); info(); store() }
+    func pause() { note(); audio?.pause(); film?.pause(); playing = false; waiting = false; timer?.invalidate(); tick(); info(); store() }
 
     private func close() { audio?.onEnd = nil; audio?.stop(); audio = nil; film?.pause(); film = nil }
 
-    func stop() { request += 1; fresh(nil); close(); playing = false; loading = false; time = 0; timer?.invalidate(); info() }
+    func stop() { request += 1; fresh(nil); close(); playing = false; loading = false; waiting = false; time = 0; timer?.invalidate(); info() }
 
     /// Closes the file of a paused song, so it can be deleted. Playing again fetches it and goes on from the same place.
     func letGo() { close(); loading = false; store() }
@@ -238,7 +264,7 @@ final class Player: NSObject {
 
     func next(byHand: Bool = true) {
         guard !queue.isEmpty else { return }
-        if index + 1 < queue.count { index += 1 }
+        if index + 1 < queue.count { let was = current; index += 1; if lined.after == was { lined = (current ?? "", max(0, lined.count - 1)) } }
         else if repeating == .all || byHand { index = 0; if queue.count == 1 && !byHand { seek(0) } }
         else {
             pause(); seek(0)
@@ -256,19 +282,54 @@ final class Player: NSObject {
 
     // MARK: Loading
 
-    /// Plays the current song, fetching it from YouTube when it is not on the phone. Skips past songs it cannot reach.
+    /// A stream broke off: its link ran out, or the network changed. Once more with a new link, from the same place.
+    private func broke() {
+        guard let id = current else { return }
+        let go = playing, at = time, again = id != broken.id || at > broken.at + 5
+        broken = (id, at)
+        if !again { pause(); close(); Library.shared.say("The connection to YouTube was lost") }
+        Task { await YouTubeClient.shared.forgetLive(); if again, current == id { await load(autoplay: go, at: at) } }
+    }
+
+    private var dead: Bool { (audio as? StreamSound)?.broken == true || film?.currentItem?.status == .failed }
+
+    private func streaming(_ t: Track) async -> StreamSound? {
+        // A kept link may be too old, so one new link is worth a try.
+        for _ in 0..<2 {
+            guard let v = t.videoId, let l = try? await YouTubeClient.shared.live(v), let u = l.manifest.sound.flatMap(URL.init) else { return nil }
+            guard let s = await StreamSound(u, l.seconds) else { await YouTubeClient.shared.forgetLive(); continue }
+            s.onEnd = { [weak self] in self?.ended() }; s.onBreak = { [weak self] in self?.broke() }
+            return s
+        }
+        return nil
+    }
+
+    /// Plays the current song. One that is not on the phone is heard straight from YouTube. Skips past songs it cannot reach.
     private func load(autoplay: Bool, at start: Double = 0) async {
         request += 1; let mine = request, awake = sleepAt.map { $0 > .now } ?? false
         note()
-        close(); time = start; playing = false; loading = false
+        close(); time = start; playing = false; loading = false; waiting = false
         let hold = UIApplication.shared.beginBackgroundTask()
         defer { UIApplication.shared.endBackgroundTask(hold) }
-        var skipped = 0
+        var skipped = 0, blind: String?   // the song whose video did not start
         while let id = current, let t = Library.shared.track(id) {
-            let video = watching && Videos.shared.here.contains(id)
+            var live: YouTubeClient.Live?, stream: StreamSound?
+            let saved = Videos.shared.here.contains(id) && Videos.shared.online != id
+            if watching, !saved, blind != id {
+                loading = true; info()
+                live = await Videos.shared.find(t)
+                guard mine == request else { return }
+                loading = false
+            }
+            let video = watching && blind != id && (saved || live != nil)
             if !video, !Library.shared.isHere(id) {
                 loading = true; info()
-                let ok = await Library.shared.ensureHere(id)
+                stream = await streaming(t)
+                guard mine == request else { stream?.stop(); return }
+                var ok = stream != nil
+                if !ok { ok = await Library.shared.ensureHere(id) }
+                // A song of the library also comes to the phone, behind what is heard.
+                else if !Library.shared.isGuest(id) { Task { _ = await Library.shared.ensureHere(id) } }
                 guard mine == request else { return }
                 loading = false
                 if !ok {
@@ -282,15 +343,22 @@ final class Player: NSObject {
             }
             do {
                 if video {
-                    let asset = AVURLAsset(url: Videos.file(id)), length = try await asset.load(.duration).seconds
+                    let asset = live.map { Videos.shared.asset($0) } ?? AVURLAsset(url: Videos.file(id)), length: Double
                     let f = AVPlayer(playerItem: AVPlayerItem(asset: asset))
                     f.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible   // the sound goes on with the screen locked
+                    if let live {
+                        loading = true; info()
+                        let ok = await StreamSound.ready(f.currentItem!)
+                        guard mine == request else { return }
+                        loading = false; length = live.seconds
+                        if !ok { blind = id; await YouTubeClient.shared.forgetLive(); Videos.shared.failed(id); continue }
+                    } else { length = try await asset.load(.duration).seconds }
                     // Video and song differ in length. Past the end of the other one, it starts over.
                     if start > 0, start < length - 1, skipped == 0 { await f.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
                     guard mine == request else { return }
                     filmLength = length; film = f
                 } else {
-                    let a = try sounding(t)
+                    let a: any Sounding = if let stream { stream } else { try sounding(t) }
                     if start > 0, start < a.duration - 1, skipped == 0 { a.currentTime = start }
                     audio = a
                 }
@@ -308,8 +376,7 @@ final class Player: NSObject {
             else if autoplay { play() } else { info() }
             store()
             Library.shared.emptyVisitors(but: Set(queue[max(0, index - 1)..<min(queue.count, index + 3)]))
-            // Have the next song ready before this one ends, so playback carries on with the screen locked.
-            if queue.indices.contains(index + 1) { let next = queue[index + 1]; Task { _ = await Library.shared.ensureHere(next) } } else { Task { await grow() } }
+            if queue.indices.contains(index + 1) { let next = queue[index + 1]; Task { await prepare(next) } } else { Task { await grow() } }
             return
         }
         info()
@@ -353,13 +420,16 @@ final class Player: NSObject {
 
     private func startTimer() {
         timer?.invalidate()
-        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if let self { if self.playing { self.heard += 0.5; if self.heard == 5, let c = self.current { Library.shared.heard(c) } }; self.tick() } } }
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if let self { if self.playing { if !self.waiting { self.heard += 0.5 }; if let c = self.current, self.heard == (Library.shared.isGuest(c) ? 30 : 5), !self.waiting { Library.shared.heard(c) } }; self.tick() } } }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
 
     private func tick() {
         guard let now = film?.currentTime().seconds ?? audio?.currentTime, now.isFinite else { return }
         time = now
+        let slow = playing && (film.map { $0.timeControlStatus == .waitingToPlayAtSpecifiedRate } ?? (audio as? StreamSound)?.waiting ?? false)
+        if slow != waiting { waiting = slow }
+        if dead { broke(); return }
         if let s = sleepAt, s <= .now { sleepAt = nil; if playing { pause(); Library.shared.say("Good night"); return } }
         // Half a song, or half a minute, counts as listening to it.
         if playing, !counted, heard > min(30, duration / 2), let c = current { counted = true; Library.shared.played(c) }

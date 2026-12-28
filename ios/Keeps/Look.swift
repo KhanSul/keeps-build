@@ -6,15 +6,71 @@ extension Color {
         func c(_ v: UInt32) -> UIColor { UIColor(red: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
         return Color(uiColor: UIColor { $0.userInterfaceStyle != .dark ? c(light) : $0.userInterfaceLevel == .elevated ? c(sheet ?? dark) : c(dark) })
     }
-    static let ground = pair(0xFFFFFF, 0x000000, sheet: 0x1C1C1E)   // in the dark, sheets are lighter than the page below
-    /// See-through, so it sits well on any page color.
-    static let raised = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.11) : UIColor(red: 0.1, green: 0.1, blue: 0.3, alpha: 0.055) })
-    static let popup = pair(0xFFFFFF, 0x1C1C1E)
-    static let line = pair(0xE3E3E8, 0x2C2C2E, sheet: 0x3A3A3C)
-    static let ink = pair(0x000000, 0xFFFFFF)
-    static let soft = pair(0x5E5E63, 0xA6A6AC)
-    static let heart = pair(0xFF2D55, 0xFF2D55)
+    private struct Palette { var ground, raised, popup, line, ink, soft, heart, accent, active: Color }
+    private static let plain = Palette(
+        ground: pair(0xFFFFFF, 0x000000, sheet: 0x1C1C1E),   // in the dark, sheets are lighter than the page below
+        // See-through, so it sits well on any page color.
+        raised: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.11) : UIColor(red: 0.1, green: 0.1, blue: 0.3, alpha: 0.055) }),
+        popup: pair(0xFFFFFF, 0x1C1C1E), line: pair(0xE3E3E8, 0x2C2C2E, sheet: 0x3A3A3C), ink: pair(0x000000, 0xFFFFFF),
+        soft: pair(0x5E5E63, 0xA6A6AC), heart: pair(0xFF2D55, 0xFF2D55), accent: pair(0x000000, 0xFFFFFF), active: .green)
+    /// The pink look is always light.
+    private static let rosy = Palette(
+        ground: pair(0xFFF0F6, 0xFFF0F6), raised: Color(red: 0.95, green: 0.2, blue: 0.55, opacity: 0.12), popup: pair(0xFFF8FB, 0xFFF8FB),
+        line: pair(0xF6C9DB, 0xF6C9DB), ink: pair(0x5A0F33, 0x5A0F33), soft: pair(0x96446B, 0x96446B), heart: pair(0xF52C7C, 0xF52C7C),
+        accent: pair(0xD61C68, 0xD61C68), active: pair(0xF0498C, 0xF0498C))
+    /// Read while a page draws itself, so every open page changes at once with the setting.
+    private static var now: Palette { Theme.shared.pink ? rosy : plain }
+    static var ground: Color { now.ground }
+    static var raised: Color { now.raised }
+    static var popup: Color { now.popup }
+    static var line: Color { now.line }
+    static var ink: Color { now.ink }
+    static var soft: Color { now.soft }
+    static var heart: Color { now.heart }
+    /// Filled buttons and chosen things.
+    static var accent: Color { now.accent }
+    /// Switches that are on.
+    static var active: Color { now.active }
 }
+
+/// Whether the pink look is on. Set where the appearance is applied.
+@Observable final class Theme {
+    static let shared = Theme()
+    static let pinkChoice = 3
+    var pink = UserDefaults.standard.integer(forKey: "appearance") == Theme.pinkChoice
+}
+
+/// What a page lies on: a plain color, or in pink a soft fade with a few hearts.
+struct Ground: View {
+    private static let hearts: [(x: CGFloat, y: CGFloat, size: CGFloat, turn: Double)] = [
+        (0.90, 0.10, 34, 18), (0.08, 0.21, 22, -16), (0.72, 0.31, 16, 10), (0.94, 0.45, 26, -12), (0.05, 0.52, 40, 14),
+        (0.55, 0.62, 18, -20), (0.88, 0.72, 46, 16), (0.16, 0.80, 24, -10), (0.62, 0.90, 30, 12)]
+    var body: some View {
+        if Theme.shared.pink {
+            GeometryReader { g in
+                LinearGradient(colors: [Color.ground, Color(red: 1, green: 0.83, blue: 0.91)], startPoint: .top, endPoint: .bottom)
+                ForEach(Self.hearts.indices, id: \.self) { i in
+                    let h = Self.hearts[i]
+                    Glyph("heart", h.size, fill: true).foregroundStyle(Color.heart.opacity(0.10)).rotationEffect(.degrees(h.turn)).position(x: g.size.width * h.x, y: g.size.height * h.y)
+                }
+            }.ignoresSafeArea().accessibilityHidden(true)
+        } else { Color.ground.ignoresSafeArea() }
+    }
+}
+
+/// The way back. It stands above the page instead of in it, so it is there however far the page is scrolled.
+struct Pinned<Page: View, More: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    @ViewBuilder let page: Page
+    @ViewBuilder let more: More
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack { Button { dismiss() } label: { Icon(name: "left") }.accessibilityLabel("Back"); Spacer(); more }.padding(.horizontal, 8)
+            page
+        }
+    }
+}
+extension Pinned where More == EmptyView { init(@ViewBuilder page: () -> Page) { self.init(page: page, more: { EmptyView() }) } }
 
 /// Aeonik everywhere. It has no Cyrillic letters, so those come from the iPhone's own font in the same weight.
 extension UIFont {
@@ -96,7 +152,7 @@ struct Pill: ButtonStyle {
         configuration.label.font(.keeps(16, .medium)).lineLimit(1).minimumScaleFactor(0.8)
             .padding(.horizontal, 18).frame(minHeight: 46)
             .foregroundStyle(strong ? Color.ground : Color.ink)
-            .background(strong ? Color.ink : Color.raised, in: Capsule())
+            .background(strong ? Color.accent : Color.raised, in: Capsule())
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
@@ -105,9 +161,8 @@ struct Heading: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.keeps(21, .bold)).foregroundStyle(Color.ink)
+        HStack(spacing: 8) { if Theme.shared.pink { Glyph("heart", 15, fill: true).foregroundStyle(Color.heart).accessibilityHidden(true) }; Text(text).font(.keeps(21, .bold)).foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader) }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 30).padding(.bottom, 6)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -122,6 +177,8 @@ struct Ring: View {
 }
 
 extension View {
+    /// A form on the pink page in the pink look. Otherwise as iOS draws it.
+    func rosy() -> some View { scrollContentBackground(Theme.shared.pink ? .hidden : .automatic).background { if Theme.shared.pink { Ground() } } }
     /// The see-through material of floating bars: Liquid Glass where the iPhone has it.
     @ViewBuilder func floating(_ radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -283,7 +340,7 @@ struct SongRow: View {
         else if library.isHere(track.id) { Button("Remove download", image: ImageResource(name: "i.minus-circle", bundle: .main)) { library.offload([track.id]) } }
         else { Button("Download", image: ImageResource(name: "i.download", bundle: .main)) { library.bring([track.id]) } }
         Button("Copy YouTube link", image: ImageResource(name: "i.link", bundle: .main)) { library.copyLink(track) }
-        Button(Videos.shared.here.contains(track.id) ? "Watch video" : "Save and watch video", image: ImageResource(name: "i.tv", bundle: .main)) { player.watch(track, among: library.around(track.id, library.newest)) }
+        Button("Watch video", image: ImageResource(name: "i.tv", bundle: .main)) { player.watch(track, among: library.around(track.id, library.newest)) }
         if Videos.shared.here.contains(track.id) || Videos.shared.arriving[track.id] != nil {
             Button(Videos.shared.here.contains(track.id) ? "Delete video" : "Stop saving the video", image: ImageResource(name: "i.bin", bundle: .main)) { Videos.shared.delete(track.id) }
         }

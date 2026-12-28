@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Pages reached from Home and Library, besides playlists.
-enum Spot: Hashable { case recent, songs, artists, artist(String), mix }
+enum Spot: Hashable { case recent, added, songs, artists, artist(String), mix }
 
 extension View {
     /// Where the links on Home and in Library lead.
@@ -12,6 +12,7 @@ extension View {
             .navigationDestination(for: Spot.self) { s in
                 switch s {
                 case .recent: RecentView()
+                case .added: AddedView()
                 case .songs: SongsView()
                 case .artists: ArtistsView()
                 case .artist(let name): OwnArtistView(name: name)
@@ -43,7 +44,7 @@ struct HomeView: View {
                     if most.count > 2 { Heading("Most played"); shelf(most) }
                 }.padding(.bottom, 20)
             }
-            .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
+            .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }
             .toolbar(.hidden, for: .navigationBar).spots()
         }
         .task { await Listening.shared.load() }
@@ -112,7 +113,7 @@ struct FavoritesPanel: View {
                 }.buttonStyle(.plain).accessibilityHint("Opens the whole list")
                 if !songs.isEmpty {
                     Button { player.play(ids, shuffle: true) } label: { Icon(name: "shuffle") }.buttonStyle(.plain).accessibilityLabel("Shuffle Favorites")
-                    Button { player.play(ids, shuffle: false) } label: { Glyph("play", 18, fill: true).foregroundStyle(Color.ground).frame(width: 46, height: 46).background(Color.ink, in: Circle()) }
+                    Button { player.play(ids, shuffle: false) } label: { Glyph("play", 18, fill: true).foregroundStyle(Color.ground).frame(width: 46, height: 46).background(Color.accent, in: Circle()) }
                         .buttonStyle(.plain).accessibilityLabel("Play Favorites")
                 }
             }.padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 12)
@@ -149,21 +150,28 @@ struct RecentView: View {
     }
 }
 
+struct AddedView: View {
+    @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
+    var body: some View {
+        let new = library.newest
+        Page("Recently added") { LazyVStack(spacing: 0) { ForEach(new) { t in SongRow(track: t) { player.play(library.around(t.id, new), from: t.id) } } } }
+    }
+}
+
 /// A page with a way back, a large name, and whatever it holds.
 struct Page<Content: View>: View {
-    @Environment(\.dismiss) private var dismiss
     let title: String
     let content: Content
     init(_ title: String, @ViewBuilder _ content: () -> Content) { self.title = title; self.content = content() }
     var body: some View {
-        ScrollView(showsIndicators: false) {
+        Pinned { ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                Button { dismiss() } label: { Icon(name: "left") }.accessibilityLabel("Back").padding(.horizontal, 8)
                 Text(title).font(.keeps(34, .bold)).accessibilityAddTraits(.isHeader).padding(.horizontal, 20).padding(.bottom, 8)
                 content
             }.padding(.bottom, 20)
-        }
+        } }
         .scrollDismissesKeyboard(.immediately)
-        .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).toolbar(.hidden, for: .navigationBar)
+        .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }.toolbar(.hidden, for: .navigationBar)
     }
 }

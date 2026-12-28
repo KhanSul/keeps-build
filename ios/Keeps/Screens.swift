@@ -10,11 +10,12 @@ struct ItemRow: View {
     var among: [Item]?
     /// In Add, a tap saves.
     var saves = false
+    var played: () -> Void = {}
     var body: some View {
         let a = library.status(of: item), owned = library.owns(item), id = "yt_" + (item.videoId ?? "")
         HStack(spacing: 0) {
             Button {
-                if owned || (!saves && item.videoId != nil) { player.play(library.visit(among ?? [item]), from: id) } else { save(a) }
+                if owned || (!saves && item.videoId != nil) { player.play(library.visit(among ?? [item]), from: id); played() } else { save(a) }
             } label: {
                 HStack(spacing: 13) {
                     if let rank { Text("\(rank)").font(.keeps(17, .bold)).frame(width: 26) }
@@ -81,7 +82,7 @@ struct DiscoverView: View {
             }.padding(.bottom, 20)
         }
         .scrollDismissesKeyboard(.immediately)
-        .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
+        .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }
         .refreshable { await load() }
         .onChange(of: account.on) { _, on in if on { Task { await mine() } } else { page.mine = nil; keep() } }
         .task(id: "\(visible) \(taste)") { if visible, page.taste ?? [] != taste || page.made < Date().addingTimeInterval(-6 * 3600) || page.sections.isEmpty || page.shelves == nil || (account.on && page.mine == nil) { Task { await load() } } }   // its own task: leaving the page must not stop it halfway
@@ -230,10 +231,11 @@ struct LibraryView: View {
     @Environment(Library.self) private var library
     @Environment(Player.self) private var player
     @Environment(Picker.self) private var picker
+    @Binding var path: NavigationPath
     @State private var find = ""
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
@@ -246,7 +248,7 @@ struct LibraryView: View {
                 }.padding(.bottom, 20)
             }
             .scrollDismissesKeyboard(.immediately)
-            .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground)
+            .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }
             .toolbar(.hidden, for: .navigationBar).spots()
         }
     }
@@ -273,6 +275,14 @@ struct LibraryView: View {
 
     @ViewBuilder private var lists: some View {
         let albums = library.playlists.filter(\.isAlbum), own = library.playlists.filter { !$0.isAlbum }, videos = library.newest.filter { Videos.shared.here.contains($0.id) }
+        let new = Array(library.newest.prefix(6))
+        if !new.isEmpty {
+            HStack(alignment: .bottom, spacing: 0) {
+                Heading("Recently added")
+                if library.tracks.count > 6 { NavigationLink("Show all", value: Spot.added).font(.keeps(15, .medium)).foregroundStyle(Color.soft).frame(minHeight: 44).padding(.trailing, 20).accessibilityLabel("Show all recently added") }
+            }
+            ForEach(new) { t in SongRow(track: t) { player.play(library.around(t.id, library.newest), from: t.id) } }
+        }
         VStack(spacing: 0) {
             door("Songs", "volume-2", library.countWords, .songs)
             door("Artists", "user-circle", "From A to Z", .artists)
@@ -334,19 +344,8 @@ struct PlaylistView: View {
         let title = list?.name ?? "Favorites"
         let songs = library.songs(list?.songs ?? library.saved.likes), ids = songs.map(\.id)
         let allHere = songs.allSatisfy { library.isHere($0.id) }
-        ScrollView {
+        Pinned { ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Button { dismiss() } label: { Icon(name: "left") }.accessibilityLabel("Back")
-                    Spacer()
-                    if let list {
-                        Menu {
-                            Button("Edit cover", image: ImageResource(name: "i.paintbrush", bundle: .main)) { editing = true }
-                            Button("Rename", image: ImageResource(name: "i.edit", bundle: .main)) { name = list.name; renaming = true }
-                            Button("Delete playlist", image: ImageResource(name: "i.bin", bundle: .main), role: .destructive) { deleting = true }
-                        } label: { Icon(name: "more-horizontal") }.accessibilityLabel("More")
-                    }
-                }.padding(.horizontal, 8)
                 Button { if list != nil { editing = true } } label: { ArtCover(art: list?.art ?? .favorites, radius: 22, side: 240).frame(width: 236).frame(maxWidth: .infinity) }
                     .buttonStyle(.plain).disabled(list == nil).accessibilityElement().accessibilityLabel(list == nil ? "Cover" : "Edit cover").accessibilityAddTraits(list == nil ? [] : .isButton)
                 Text(title).font(.keeps(34, .bold)).padding(.horizontal, 20).padding(.top, 20)
@@ -362,8 +361,16 @@ struct PlaylistView: View {
                     LazyVStack(spacing: 0) { ForEach(songs) { t in SongRow(track: t, remove: { if let list { library.toggle(t.id, in: list.id) } else { library.toggleLike(t.id) } }, place: list == nil ? "Favorites" : "playlist") { player.play(ids, from: t.id) } } }
                 }
             }.padding(.bottom, 20)
+        } } more: {
+            if let list {
+                Menu {
+                    Button("Edit cover", image: ImageResource(name: "i.paintbrush", bundle: .main)) { editing = true }
+                    Button("Rename", image: ImageResource(name: "i.edit", bundle: .main)) { name = list.name; renaming = true }
+                    Button("Delete playlist", image: ImageResource(name: "i.bin", bundle: .main), role: .destructive) { deleting = true }
+                } label: { Icon(name: "more-horizontal") }.accessibilityLabel("More")
+            }
         }
-        .font(.keeps(16)).foregroundStyle(Color.ink).background(Color.ground).toolbar(.hidden, for: .navigationBar)
+        .font(.keeps(16)).foregroundStyle(Color.ink).background { Ground() }.toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $editing) { if let list { ArtEditor(playlist: list) } }
         .alert("Rename playlist", isPresented: $renaming) {
             TextField("Name", text: $name)

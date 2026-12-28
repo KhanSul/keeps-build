@@ -147,6 +147,27 @@ do {
     let utc = TimeZone(secondsFromGMT: 0)!
     check(Mixer.week(Date(timeIntervalSince1970: 1798415999), utc) == "2026-12-21" && Mixer.week(Date(timeIntervalSince1970: 1798416000), utc) == "2026-12-28", "weeks begin on Monday")
 }
+// The streaming list.
+do {
+    func sound(_ g: String, _ n: String, _ d: String) -> String { "#EXT-X-MEDIA:URI=\"https://x/\(g)\(n)\",TYPE=AUDIO,GROUP-ID=\"\(g)\",NAME=\"\(n)\",DEFAULT=\(d),AUTOSELECT=YES" }
+    func picture(_ w: Int, _ h: Int, _ rate: Int, _ g: String, _ codec: String = "avc1.4D401F") -> String { "#EXT-X-STREAM-INF:BANDWIDTH=\(rate),CODECS=\"\(codec),mp4a.40.2\",RESOLUTION=\(w)x\(h),AUDIO=\"\(g)\",SUBTITLES=\"vtt\",CLOSED-CAPTIONS=NONE\nhttps://x/\(w)-\(rate)" }
+    let pictures = [picture(426, 240, 200, "233"), picture(426, 240, 300, "234"), picture(1920, 800, 4000, "234"), picture(1280, 534, 1500, "234"), picture(3840, 1600, 9000, "234", "vp09.00.41.08")].joined(separator: "\n")
+    let one = Manifest("#EXTM3U\n" + sound("233", "Default", "YES") + "\n" + sound("234", "Default", "YES") + "\n" + pictures)
+    check(one?.sound == "https://x/234Default" && one?.heights == [1080, 720, 240], "streaming list \(one?.heights ?? [])")
+    check(one?.only(nil) == nil, "a plain list is used as it is")
+    let small = one?.only(480) ?? "", big = one?.only(1080) ?? ""
+    check(small.contains("https://x/426-300") && !small.contains("1280") && !small.contains("vtt") && small.contains("234Default") && !small.contains("233Default"), "a size that is not there gives the next smaller")
+    check(big.contains("1920-4000") && big.components(separatedBy: "STREAM-INF").count == 2, "one size only")
+    let dubs = Manifest([sound("234", "Deutsch - dubbed", "YES"), sound("234", "English - original", "NO"), picture(640, 360, 500, "234")].joined(separator: "\n"))
+    check(dubs?.sound == "https://x/234English - original" && dubs?.only(nil)?.contains("dubbed") == false && dubs?.only(nil)?.contains("original\",DEFAULT=YES") == true, "the original language")
+    check(Manifest("<html>") == nil && Manifest.size(1080, 1920) == 1080 && Manifest.size(1440, 1080) == 1080 && Manifest.size(256, 144) == 144, "sizes")
+}
+// The toys.
+do {
+    let hum = stride(from: 0.0, to: Double(Water.seconds), by: 0.01).map(Water.tone)
+    check(hum.allSatisfy { (100...320).contains($0.hz) && (0...1).contains($0.level) } && hum.filter { $0.level > 0.9 }.count > hum.count * 9 / 10, "water sound")
+    check(Pad.hz(0) == 220 && abs(Pad.hz(0.999) - 220 * pow(2, 34.0 / 12)) < 0.01 && Pad.hz(-1) == 220 && Pad.hz(5) == Pad.hz(0.999), "finger pad")
+}
 // The equalizer's numbers.
 check(Tones.presets.allSatisfy { $0.gains.count == 10 }, "ten gains a preset")
 check(Tones.preamp(Tones.bands(Tones.flat)) == 0, "flat keeps the level")

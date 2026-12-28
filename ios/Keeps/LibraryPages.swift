@@ -22,7 +22,7 @@ struct SongsView: View {
                     SwiftUI.Picker("Order", selection: $order) { ForEach(Self.orders.indices, id: \.self) { Text(Self.orders[$0]).tag($0) } }
                 } label: { HStack(spacing: 6) { Text(Self.orders[order]).font(.keeps(15, .medium)); Glyph("down", 11) }.frame(height: 44).contentShape(Rectangle()) }.accessibilityLabel("Order: \(Self.orders[order])")
                 Spacer()
-                Button { onlyHere.toggle() } label: { HStack(spacing: 6) { if onlyHere { Glyph("tick", 14) }; Text("Downloaded") }.font(.keeps(14, .medium)).padding(.horizontal, 14).frame(height: 34).foregroundStyle(onlyHere ? Color.ground : Color.ink).background(onlyHere ? Color.ink : Color.raised, in: Capsule()).frame(height: 44) }.buttonStyle(.plain).accessibilityAddTraits(onlyHere ? .isSelected : [])
+                Button { onlyHere.toggle() } label: { HStack(spacing: 6) { if onlyHere { Glyph("tick", 14) }; Text("Downloaded") }.font(.keeps(14, .medium)).padding(.horizontal, 14).frame(height: 34).foregroundStyle(onlyHere ? Color.ground : Color.ink).background(onlyHere ? Color.accent : Color.raised, in: Capsule()).frame(height: 44) }.buttonStyle(.plain).accessibilityAddTraits(onlyHere ? .isSelected : [])
             }.padding(.horizontal, 20).padding(.vertical, 6)
             if all.isEmpty { Text("No songs here yet.").foregroundStyle(Color.soft).padding(20) }
             // With only the downloaded ones showing, nothing else may slip into what plays.

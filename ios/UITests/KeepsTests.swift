@@ -30,9 +30,15 @@ final class KeepsTests: XCTestCase {
         let all = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES '(Songs, )?([789]|10) songs'")).firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 60), "all songs download by themselves")
     }
-    func openSongs() { tab("Library"); app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Songs, '")).firstMatch.tap(); XCTAssertTrue(app.buttons["Downloaded"].waitForExistence(timeout: 5)); sleep(1) }
+    func openSongs() { tab("Library"); reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Songs, '")).firstMatch).tap(); XCTAssertTrue(app.buttons["Downloaded"].waitForExistence(timeout: 5)); sleep(1) }
     /// Scrolls down until it can be tapped.
     func reach(_ e: XCUIElement) -> XCUIElement { for _ in 0..<6 where !(e.exists && e.isHittable && e.frame.maxY < 760) { app.swipeUp(velocity: .slow); sleep(1) }; return e }
+
+    /// What the app asked the stand-in for.
+    func asked() -> [String] { (try? Data(contentsOf: URL(string: "http://localhost:8799/log")!)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [] }
+    func seconds(_ s: String) -> Int { s.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
+    /// The time written below the slider. The slider's own value lags in tests.
+    var clock: XCUIElement { app.scrollViews["player"].staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-9]{2}")).firstMatch }
 
     /// Runs first, on an empty library: a copied playlist link brings all its songs, in order, as a playlist.
     func testAWholePlaylist() {
@@ -43,22 +49,26 @@ final class KeepsTests: XCTestCase {
         if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
         XCTAssertTrue(app.staticTexts["Road songs"].waitForExistence(timeout: 15)); shot("25-playlist-arriving")
         XCTAssertTrue(app.staticTexts["Saved, 7 songs"].waitForExistence(timeout: 60), "all pages arrive"); shot("26-playlist-saved")
-        app.buttons["Done"].tap(); sleep(1); tab("Library")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Road songs'")).firstMatch.tap(); sleep(2); shot("27-road-songs")
+        // A tap on it in Add leads to its page.
+        app.staticTexts["Road songs"].firstMatch.tap(); XCTAssertTrue(app.buttons["Shuffle"].firstMatch.waitForExistence(timeout: 5), "opens from Add"); sleep(1); shot("27-road-songs")
+        XCTAssertFalse(app.buttons["Done"].exists)
 
-        // From the last song, the player still offers the whole list, and any of it can be chosen.
+        // From the last song, the player goes on with similar ones, and any of them can be chosen.
         let last = app.staticTexts["Undertow"].firstMatch
         for _ in 0..<5 where !(last.exists && last.isHittable && last.frame.maxY < 640) { app.swipeUp(velocity: .slow); sleep(1) }
-        last.tap(); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1)
+        last.tap(); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1); shot("27-back-stays")
+        let back = app.buttons["Back"].firstMatch
+        XCTAssertTrue(back.isHittable && back.frame.minY > 40, "the way back is there however far the page is scrolled")
         app.buttons["mini"].firstMatch.tap(); sleep(2); shot("28-player-last-song")
         let page = app.scrollViews["player"]
         XCTAssertTrue(page.staticTexts["Similar songs"].waitForExistence(timeout: 10), "goes on with similar songs")
-        page.swipeUp(); sleep(1); shot("29-up-next"); XCTAssertTrue(page.staticTexts["Earlier in this list"].exists)
-        let pick = page.staticTexts["Small Hours"].firstMatch
+        page.swipeUp(); sleep(1); shot("29-up-next"); XCTAssertFalse(page.staticTexts["Earlier in this list"].exists); XCTAssertFalse(page.staticTexts["Road songs"].exists)
+        let pick = page.staticTexts["Glass Garden"].firstMatch
         XCTAssertTrue(pick.exists); pick.tap(); sleep(2)
         page.swipeDown(); page.swipeDown(); sleep(1); shot("30-chosen-song")
         if app.buttons["Close player"].exists, app.buttons["Close player"].isHittable { app.buttons["Close player"].tap(); sleep(1) }
-        XCTAssertTrue(app.buttons["mini"].firstMatch.staticTexts["Small Hours"].exists || app.buttons["mini"].firstMatch.label.contains("Small Hours"), "the chosen song plays")
+        XCTAssertTrue(app.buttons["mini"].firstMatch.staticTexts["Glass Garden"].exists || app.buttons["mini"].firstMatch.label.contains("Glass Garden"), "the chosen song plays")
+        back.tap(); sleep(1); XCTAssertTrue(app.staticTexts["Recently added"].exists, "back in the library")
     }
 
     func testListening() {
@@ -98,7 +108,7 @@ final class KeepsTests: XCTestCase {
         XCTAssertTrue(any("Not downloaded").waitForExistence(timeout: 3)); shot("04-not-downloaded-light")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: y)).tap()
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 20), "plays after downloading again")
-        XCTAssertFalse(any("Not downloaded").exists)
+        XCTAssertTrue(any("Not downloaded").waitForNonExistence(timeout: 30), "and comes back to the phone meanwhile")
 
         app.buttons["mini"].firstMatch.tap(); sleep(2); shot("05-player-light")
         let clock = app.sliders["Position"].value as? String; sleep(3)
@@ -124,7 +134,7 @@ final class KeepsTests: XCTestCase {
 
     func testCoversAndProfile() {
         launch(look: "1"); waitForSongs(); shot("11-library-light")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night drive'")).firstMatch.tap(); sleep(2); shot("12-playlist-light")
+        reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Night drive'")).firstMatch).tap(); sleep(2); shot("12-playlist-light")
         app.buttons["Edit cover"].firstMatch.tap(); sleep(2); shot("13-editor-light")
         app.buttons["New one"].tap(); sleep(1); shot("14-editor-new-light")
         app.buttons["Purple"].firstMatch.tap(); sleep(1)
@@ -138,7 +148,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["Icon moon"].tap(); sleep(1); shot("15-editor-edited-light")
         XCTAssertTrue(any("Cover, Petals").exists)
         app.buttons["Done"].tap(); sleep(2); shot("16-playlist-edited-light")
-        app.buttons["Back"].tap(); sleep(1)
+        app.buttons["Back"].tap(); sleep(1); app.swipeDown(); app.swipeDown(); sleep(1)
 
         // A new playlist has its own cover at once.
         app.buttons["New playlist"].firstMatch.tap()
@@ -167,6 +177,12 @@ final class KeepsTests: XCTestCase {
         launch(look: "2", songs: [], taste: true)
         XCTAssertTrue(app.staticTexts["What do you like?"].waitForExistence(timeout: 15)); sleep(1); shot("90-taste")
         app.buttons["Brazilian phonk"].tap(); app.buttons["Montagem"].tap()
+        // Any genre can be added by name, unless there is no music for it.
+        let genre = app.textFields["Find or add any genre"].firstMatch
+        genre.tap(); genre.typeText("nonsense\n"); XCTAssertTrue(any("has nothing called nonsense").waitForExistence(timeout: 10)); shot("90-genre-unknown")
+        app.buttons["Clear"].firstMatch.tap(); genre.tap(); genre.typeText("zouk"); sleep(1); shot("90-genre-typed")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add ' AND label CONTAINS 'zouk'")).firstMatch.tap(); sleep(3)
+        XCTAssertTrue(app.buttons["zouk"].isSelected, "added and chosen"); app.swipeUp()
         let field = reach(app.textFields["Find an artist"].firstMatch); field.tap(); field.typeText("marlo\n")
         let add = app.buttons["Add Marlo & the Quiet"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10)); add.tap(); sleep(1); shot("91-taste-chosen")
@@ -191,8 +207,8 @@ final class KeepsTests: XCTestCase {
         app.buttons["Back"].firstMatch.tap(); sleep(1); shot("98-home-played")
         XCTAssertTrue(app.staticTexts["Recently played"].exists); XCTAssertTrue(any(name).exists)
         openSongs(); XCTAssertTrue(app.scrollViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'New song'")).firstMatch.exists, "saved from the player"); shot("99-songs-dark")
-        if app.buttons["Back"].firstMatch.isHittable { app.buttons["Back"].firstMatch.tap(); sleep(1) }
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Artists, '")).firstMatch.tap(); sleep(2); shot("89-artists")
+        XCTAssertTrue(app.buttons["Back"].firstMatch.isHittable); app.buttons["Back"].firstMatch.tap(); sleep(1)
+        reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Artists, '")).firstMatch).tap(); sleep(2); shot("89-artists")
         app.terminate(); launch(look: "2", songs: [], taste: true); sleep(4)
         XCTAssertFalse(app.staticTexts["What do you like?"].exists, "asked only once")
     }
@@ -216,7 +232,7 @@ final class KeepsTests: XCTestCase {
             XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10)); sleep(1); app.buttons["mini"].firstMatch.tap(); sleep(2)
             let page = app.scrollViews["player"]
             XCTAssertTrue(page.staticTexts["Tin Roof"].exists); shot(shotName)
-            page.swipeUp(); sleep(1); XCTAssertTrue(page.staticTexts["Paper Lanterns"].exists); XCTAssertFalse(page.staticTexts["Harbour Lights"].exists)
+            page.swipeUp(); sleep(1); XCTAssertFalse(page.staticTexts["Paper Lanterns"].exists, "only what really comes next"); XCTAssertFalse(page.staticTexts["Harbour Lights"].exists)
             page.swipeDown(); sleep(1)
         }
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Saturn Is Leaving'")).firstMatch.tap(); follows("62-album-up-next")
@@ -259,10 +275,64 @@ final class KeepsTests: XCTestCase {
         tab("Home"); app.swipeDown(); app.buttons["Profile"].firstMatch.tap(); sleep(1); app.buttons["Dark"].firstMatch.tap(); sleep(1); shot("59-profile-turned-dark")
     }
 
-    /// A video is saved with its sound and plays; it stays in the Library.
+    /// A 44-minute song starts at once, without being fetched or saved, and its video plays in the size that is chosen.
+    func testInstant() {
+        launch(look: "1", songs: [1]); sleep(4); tab("Discover")
+        let field = app.textFields["Artist, album or song"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText("long mix\n")
+        let song = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Long Mix'")).firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 10)); song.tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "starts at once")
+        app.buttons["mini"].firstMatch.tap(); sleep(3); shot("66-instant")
+        let a = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), a, "it is heard")
+        app.sliders["Position"].firstMatch.adjust(toNormalizedSliderPosition: 0.5); sleep(4)
+        let b = seconds(clock.label); XCTAssertGreaterThan(b, 900, "anywhere in it"); sleep(4); XCTAssertGreaterThan(seconds(clock.label), b)
+        XCTAssertTrue(asked().contains { $0.contains("/hls/longsong001/a.ts") }); XCTAssertFalse(asked().contains { $0.contains("videoplayback?id=longsong001") }, "nothing is downloaded")
+        // The video, in one size and then another, at the same moment.
+        app.segmentedControls.buttons["Video"].tap()
+        XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout: 20)); sleep(3); shot("67-instant-video")
+        for size in ["360p", "1080p"] {
+            app.buttons["Video quality"].firstMatch.tap(); sleep(1); shot("68-quality-\(size)"); app.buttons[size].firstMatch.tap(); sleep(5)
+            XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout: 20)); XCTAssertEqual(app.buttons["Video quality"].firstMatch.value as? String, size)
+            let c = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), c, "\(size) plays"); XCTAssertGreaterThan(c, 900, "from the same moment")
+        }
+        shot("69-video-1080")
+        let sizes = asked().filter { $0.contains("/hls/longsong001/") && $0.contains("m3u8") }
+        XCTAssertTrue(sizes.last { !$0.contains("sound") && !$0.contains("master") }?.contains("1080") == true, "asks for that size: \(sizes.suffix(6))")
+        app.buttons["Close player"].tap(); sleep(1); tab("Library")
+        XCTAssertTrue(any("Songs, 1 song").exists, "not in the library")
+    }
+
+    /// The pink look on every main page, kept after a restart, and the sound toys.
+    func testPinkAndToys() {
+        launch(look: "1"); waitForSongs(); tab("Home"); app.buttons["Profile"].firstMatch.tap(); sleep(1)
+        app.buttons["Pink"].firstMatch.tap(); sleep(1); shot("100-pink-profile")
+        app.buttons["Done"].firstMatch.tap(); sleep(1); shot("101-pink-home"); tab("Library"); shot("102-pink-library")
+        app.scrollViews.staticTexts["Small Hours"].firstMatch.tap(); XCTAssertTrue(app.buttons["mini"].firstMatch.waitForExistence(timeout: 10))
+        tab("Discover"); sleep(4); shot("103-pink-discover"); app.buttons["mini"].firstMatch.tap(); sleep(2); shot("104-pink-player"); app.buttons["Close player"].tap(); sleep(1)
+        app.terminate(); launch(look: "3"); XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 10), "opens again in pink"); sleep(2)
+
+        app.buttons["Profile"].firstMatch.tap(); sleep(1); reach(app.buttons["Sound toys"].firstMatch).tap(); sleep(2); shot("110-toys")
+        func open(_ name: String) { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap(); sleep(2) }
+        func back() { app.navigationBars.buttons.firstMatch.tap(); sleep(1) }
+        open("Water out"); shot("111-water"); app.buttons["Start"].tap(); sleep(3); shot("112-water-on")
+        XCTAssertTrue(app.buttons["Stop"].exists, "it sounds"); app.buttons["Stop"].tap(); XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 3)); back()
+        open("Remix"); app.buttons["Slowed"].tap(); app.buttons["Play"].firstMatch.tap(); sleep(3); shot("113-remix"); XCTAssertTrue(app.buttons["Stop"].exists)
+        app.buttons["8D"].tap(); sleep(1); app.buttons["Underwater"].tap(); sleep(2); app.buttons["Stop"].tap(); back()
+        open("Mash two songs"); app.buttons["deck 1"].firstMatch.tap(); sleep(2); shot("114-pick-song")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Undertow'")).firstMatch.tap(); sleep(2)
+        app.buttons["Play"].firstMatch.tap(); sleep(3); shot("115-mash"); XCTAssertTrue(app.buttons["Stop"].exists)
+        app.sliders["Mix"].adjust(toNormalizedSliderPosition: 0.8); app.buttons["Ahead 5 seconds"].firstMatch.tap(); sleep(1); app.buttons["Stop"].tap(); back()
+        open("Finger pad"); let pad = any("Finger pad, "); _ = pad
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.35)), withVelocity: .slow, thenHoldForDuration: 0.5); shot("116-pad"); back()
+        app.buttons["Done"].firstMatch.tap(); sleep(1); app.buttons["Done"].firstMatch.tap(); sleep(1)
+        app.buttons["Play"].firstMatch.tap(); XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 10), "music goes on afterwards")
+    }
+
+    /// A video plays with its sound, and can be saved; then it stays in the Library.
     func testVideo() {
         launch(look: "1", songs: [1]); sleep(5); openSongs()
-        reach(app.buttons["more Harbour Lights"].firstMatch).tap(); sleep(1); app.buttons["Save and watch video"].firstMatch.tap()
+        reach(app.buttons["more Harbour Lights"].firstMatch).tap(); sleep(1); app.buttons["Watch video"].firstMatch.tap()
         // It plays in the player itself, in place of the cover, and the song is one tap away.
         let film = app.buttons["Full screen"].firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 60)); sleep(3); shot("60-video")
@@ -272,21 +342,21 @@ final class KeepsTests: XCTestCase {
         app.buttons["Repeat"].tap(); app.buttons["Repeat"].tap()   // this one song, whatever its length
         let place = app.sliders["Position"].firstMatch
         place.adjust(toNormalizedSliderPosition: 0.05); sleep(1)
-        // The slider's own value lags in tests, so the time written below it is read.
-        let clock = app.scrollViews["player"].staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-9]{2}")).firstMatch
         let before = clock.label
         // Near the start, where the slider was put, and not still at the place it had reached.
         XCTAssertTrue((1...12).contains(clock.label.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 }), "the slider moves the song: \(before)")
         XCUIDevice.shared.press(.home); sleep(8); app.activate()
         XCTAssertTrue(clock.waitForExistence(timeout: 10)); let after = clock.label
-        let seconds = { (s: String) in s.split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
         XCTAssertGreaterThanOrEqual(seconds(after) - seconds(before), 6, "went on in the background, \(before) to \(after)"); sleep(2)
         film.tap(); sleep(3); shot("64-video-full")
         let close = app.buttons["Close full screen"].firstMatch
         sleep(4); XCTAssertFalse(close.exists, "the buttons go away"); app.buttons["full video"].firstMatch.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5)); close.tap(); sleep(3); shot("65-video-back")
-        XCTAssertTrue(film.exists); app.buttons["Close player"].tap(); sleep(1); tab("Library"); shot("61-videos")
-        XCTAssertTrue(app.buttons["Video, Harbour Lights"].isHittable)
+        XCTAssertTrue(film.exists)
+        app.buttons["Video quality"].firstMatch.tap(); sleep(1); app.buttons["Save video on this iPhone"].firstMatch.tap()
+        XCTAssertTrue(any("Saved the video").waitForExistence(timeout: 40)); XCTAssertTrue(film.exists, "what plays plays on")
+        app.buttons["Close player"].tap(); sleep(1); tab("Library"); shot("61-videos")
+        let saved = reach(app.buttons["Video, Harbour Lights"].firstMatch); XCTAssertTrue(saved.isHittable); saved.tap(); XCTAssertTrue(film.waitForExistence(timeout: 10), "plays from the phone")
     }
 
     /// The next song has to start while Keeps is in the background.
@@ -436,6 +506,10 @@ final class KeepsTests: XCTestCase {
         let field = app.textFields.firstMatch
         field.tap(); field.typeText("open window\n")
         XCTAssertTrue(app.staticTexts["Results"].waitForExistence(timeout: 10)); sleep(1); shot("24-search-dark")
+        app.buttons["Done"].firstMatch.tap(); sleep(1); app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
+        if board.buttons["Allow Paste"].waitForExistence(timeout: 3) { board.buttons["Allow Paste"].tap() }
+        app.buttons["Play Leaving Again"].firstMatch.tap(); sleep(2); shot("24-played-from-add")
+        XCTAssertTrue(app.scrollViews["player"].staticTexts["Leaving Again"].waitForExistence(timeout: 5), "a song just added plays from Add")
     }
 
     /// Runs last: iOS shows its own message after the change, and only a restart reliably gets past it in a test.
