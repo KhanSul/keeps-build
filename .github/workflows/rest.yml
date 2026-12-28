@@ -1,0 +1,36 @@
+# The app and any test parts, on whichever kind of Mac is free. Edit the list, then push to the branch "rest".
+name: Rest
+on: { push: { branches: [rest] } }
+permissions: { contents: read }
+jobs:
+  app:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+          cd ios && xcodegen generate
+          xcodebuild -project Keeps.xcodeproj -scheme Keeps -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath ../dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | grep -E 'error:|BUILD|\*\*' || true
+          mkdir -p ../out/Payload && cp -R ../dd/Build/Products/Release-iphoneos/Keeps.app ../out/Payload/
+          cd ../out && zip -qry Keeps.ipa Payload && ls -la Keeps.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: Keeps-ipa, path: out/Keeps.ipa }
+  test:
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-26-intel]
+        tests: ["testCoversAndProfile testCopiedLink", "testListening testMove", "testRealSignInPage testSoundCloud testYouTubeAccount", "testPinkAndToys testZIcon"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+          cd ios && xcodegen generate
+      - run: ONLY="$(printf -- '-only-testing:UITests/KeepsTests/%s ' ${{ matrix.tests }})" bash ios/UITests/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "screenshots-${{ strategy.job-index }}", path: shots, if-no-files-found: ignore }
