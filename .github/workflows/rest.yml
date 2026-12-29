@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-26]   # macos-26-intel when these are all taken
+        on: [macos-26-intel]   # macos-26-intel when these are all taken
         tests: ["testListening testPinkAndToys", "testCoversAndProfile testCopiedLink testBrokenStream testPlayNextAndLast", "testAlbumAndHistory testFavoritesAndSwipe testInstant", "testAWholePlaylist testVideo testTasteAndMix testBackgroundCarriesOn testBScrolling", "testYouTubeAccount testSoundCloud testMove testSpotify testRealSignInPage testRealSearch testZIcon"]
     steps:
       - uses: actions/checkout@v4
