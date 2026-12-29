@@ -40,6 +40,13 @@ final class KeepsTests: XCTestCase {
     /// The time written below the slider. The slider's own value lags in tests.
     var clock: XCUIElement { app.scrollViews["player"].staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-9]{2}")).firstMatch }
 
+    /// Answers iOS's question about pasting. Until then iOS holds the whole app, so a slow Mac gets time to show it.
+    func allowPaste() {
+        let yes = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        guard yes.waitForExistence(timeout: 20) else { return }
+        for _ in 0..<3 where yes.exists { yes.tap(); if yes.waitForNonExistence(timeout: 5) { break } }
+    }
+
     /// The time goes on from there. A slow Mac needs a while to get the stream going again.
     func moves(from t: Int, _ why: String) { for _ in 0..<20 where seconds(clock.label) <= t { sleep(1) }; XCTAssertGreaterThan(seconds(clock.label), t, why) }
 
@@ -48,8 +55,7 @@ final class KeepsTests: XCTestCase {
         launch(look: "1", songs: []); sleep(2)
         UIPasteboard.general.string = "https://youtube.com/playlist?list=PLroadsongs&si=abc"
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        allowPaste()
         XCTAssertTrue(app.staticTexts["Road songs"].waitForExistence(timeout: 15)); shot("25-playlist-arriving")
         XCTAssertTrue(app.staticTexts["Saved, 7 songs"].waitForExistence(timeout: 60), "all pages arrive"); shot("26-playlist-saved")
         // A tap on it in Add leads to its page.
@@ -438,8 +444,7 @@ final class KeepsTests: XCTestCase {
         launch(look: "1", songs: []); sleep(2)
         UIPasteboard.general.string = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        allowPaste()
         XCTAssertTrue(app.staticTexts["Spotify mix"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Not on YouTube: Nobody Atall - Nowhere To Be Found"].waitForExistence(timeout: 60)); shot("40-spotify-saved")
         app.buttons["Done"].tap(); sleep(1); tab("Library")
@@ -474,16 +479,15 @@ final class KeepsTests: XCTestCase {
     /// A SoundCloud song link brings the same song; a SoundCloud playlist says that it can't.
     func testSoundCloud() {
         launch(look: "1", songs: []); sleep(2)
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         UIPasteboard.general.string = "https://soundcloud.com/marlo/tin-roof?si=abc&utm_source=clipboard"
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
-        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        allowPaste()
         XCTAssertTrue(app.staticTexts["Tin Roof"].waitForExistence(timeout: 40))
         XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 30)); shot("48-soundcloud-saved")
         app.buttons["Done"].tap(); sleep(1)
         UIPasteboard.general.string = "https://soundcloud.com/marlo/sets/night-market"
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
-        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        allowPaste()
         XCTAssertTrue(any("only save single songs").waitForExistence(timeout: 15)); shot("49-soundcloud-playlist")
         app.buttons["Cancel"].firstMatch.tap()
     }
@@ -541,8 +545,7 @@ final class KeepsTests: XCTestCase {
         launch(look: "2"); waitForSongs()
         UIPasteboard.general.string = "https://youtu.be/keepsong003?si=abc"
         app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if board.buttons["Allow Paste"].waitForExistence(timeout: 5) { board.buttons["Allow Paste"].tap() }
+        allowPaste()
         XCTAssertTrue(app.descendants(matching: .any)["adding"].firstMatch.waitForExistence(timeout: 10), "starts without another tap")
         XCTAssertTrue(app.staticTexts["Leaving Again"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 15), "the song reaches the phone"); shot("23-add-dark")
@@ -550,7 +553,7 @@ final class KeepsTests: XCTestCase {
         field.tap(); field.typeText("open window\n")
         XCTAssertTrue(app.staticTexts["Results"].waitForExistence(timeout: 10)); sleep(1); shot("24-search-dark")
         app.buttons["Done"].firstMatch.tap(); sleep(1); app.tabBars.buttons["Add"].firstMatch.tap(); sleep(2)
-        if board.buttons["Allow Paste"].waitForExistence(timeout: 3) { board.buttons["Allow Paste"].tap() }
+        allowPaste()
         app.buttons["Play Leaving Again"].firstMatch.tap(); sleep(2); shot("24-played-from-add")
         XCTAssertTrue(app.scrollViews["player"].staticTexts["Leaving Again"].waitForExistence(timeout: 5), "a song just added plays from Add")
     }
