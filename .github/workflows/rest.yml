@@ -6,7 +6,7 @@ permissions: { contents: read }
 jobs:
   app:
     if: github.ref_name == 'rest'
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-26-intel]
+        on: [macos-26]   # macos-26-intel when these are all taken
         tests: ["testListening testPinkAndToys", "testCoversAndProfile testCopiedLink testBrokenStream testPlayNextAndLast", "testAlbumAndHistory testFavoritesAndSwipe testInstant", "testAWholePlaylist testVideo testTasteAndMix testBackgroundCarriesOn testBScrolling", "testYouTubeAccount testSoundCloud testMove testSpotify testRealSignInPage testRealSearch testZIcon"]
     steps:
       - uses: actions/checkout@v4
