@@ -19,7 +19,7 @@ enum Remote {
     static func toggle() async throws {
         let p = Player.shared
         if p.current == nil { try await favorites(shuffle: false); return }
-        if p.playing { p.pause(); done(); return }
+        if p.playing || p.loading { p.pause(); done(); return }
         p.play()
         await settle()
     }

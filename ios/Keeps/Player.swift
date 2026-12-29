@@ -150,9 +150,19 @@ final class Player: NSObject {
         play(ids.contains(t.id) ? ids : [t.id], from: t.id)   // a visitor is not among the songs of the library
     }
 
+    /// Out of what is coming, so a song put elsewhere by hand moves there instead of coming twice.
+    private func pull(_ id: String) {
+        trim(); unpick(id)
+        while let i = queue.indices.last(where: { $0 > index && queue[$0] == id }) {
+            queue.remove(at: i)
+            if let g = grown, i < g { grown = g - 1 }
+            if let k = original.lastIndex(of: id) { original.remove(at: k) }
+        }
+    }
+
     func playNext(_ id: String) {
         if queue.isEmpty { play([id]); return }
-        trim(); unpick(id)
+        pull(id)
         let n = ahead, place = min(queue.count, index + 1 + n)
         queue.insert(id, at: place)
         original.insert(id, at: min(original.count, (current.flatMap { original.firstIndex(of: $0) } ?? original.count - 1) + 1 + n)); picked.insert(id, at: min(n, picked.count))
@@ -162,7 +172,7 @@ final class Player: NSObject {
 
     func playLast(_ id: String) {
         if queue.isEmpty { play([id]); return }
-        trim(); unpick(id); shrink(); queue.append(id); original.append(id); late.append(id)
+        pull(id); shrink(); queue.append(id); original.append(id); late.append(id)
         Library.shared.say("Added to the end of Up next"); store()
     }
 
