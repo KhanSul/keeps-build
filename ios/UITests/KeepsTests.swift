@@ -40,6 +40,9 @@ final class KeepsTests: XCTestCase {
     /// The time written below the slider. The slider's own value lags in tests.
     var clock: XCUIElement { app.scrollViews["player"].staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+:[0-9]{2}")).firstMatch }
 
+    /// The time goes on from there. A slow Mac needs a while to get the stream going again.
+    func moves(from t: Int, _ why: String) { for _ in 0..<20 where seconds(clock.label) <= t { sleep(1) }; XCTAssertGreaterThan(seconds(clock.label), t, why) }
+
     /// Runs first, on an empty library: a copied playlist link brings all its songs, in order, as a playlist.
     func testAWholePlaylist() {
         launch(look: "1", songs: []); sleep(2)
@@ -286,7 +289,7 @@ final class KeepsTests: XCTestCase {
         app.buttons["mini"].firstMatch.tap(); sleep(3); shot("66-instant")
         let a = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), a, "it is heard")
         app.sliders["Position"].firstMatch.adjust(toNormalizedSliderPosition: 0.5); sleep(4)
-        let b = seconds(clock.label); XCTAssertGreaterThan(b, 900, "anywhere in it"); sleep(4); XCTAssertGreaterThan(seconds(clock.label), b)
+        let b = seconds(clock.label); XCTAssertGreaterThan(b, 900, "anywhere in it"); moves(from: b, "plays on from there")
         XCTAssertTrue(asked().contains { $0.contains("/hls/longsong001/a.ts") }); XCTAssertFalse(asked().contains { $0.contains("videoplayback?id=longsong001") }, "nothing is downloaded")
         // The video, in one size and then another, at the same moment.
         app.segmentedControls.buttons["Video"].tap()
@@ -294,7 +297,7 @@ final class KeepsTests: XCTestCase {
         for size in ["360p", "1080p"] {
             app.buttons["Video quality"].firstMatch.tap(); sleep(1); shot("68-quality-\(size)"); app.buttons[size].firstMatch.tap(); sleep(5)
             XCTAssertTrue(app.buttons["Full screen"].firstMatch.waitForExistence(timeout: 20)); XCTAssertEqual(app.buttons["Video quality"].firstMatch.value as? String, size)
-            let c = seconds(clock.label); sleep(4); XCTAssertGreaterThan(seconds(clock.label), c, "\(size) plays"); XCTAssertGreaterThan(c, 900, "from the same moment")
+            let c = seconds(clock.label); moves(from: c, "\(size) plays"); XCTAssertGreaterThan(c, 900, "from the same moment")
         }
         shot("69-video-1080")
         let sizes = asked().filter { $0.contains("/hls/longsong001/") && $0.contains("m3u8") }
@@ -386,7 +389,9 @@ final class KeepsTests: XCTestCase {
         film.tap(); sleep(3); shot("64-video-full")
         let close = app.buttons["Close full screen"].firstMatch
         sleep(4); XCTAssertFalse(close.exists, "the buttons go away"); app.buttons["full video"].firstMatch.tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 5)); close.tap(); sleep(3); shot("65-video-back")
+        XCTAssertTrue(close.waitForExistence(timeout: 5)); close.tap(); sleep(3)
+        for _ in 0..<4 where !film.exists { if !close.exists { app.buttons["full video"].firstMatch.tap() }; if close.exists { close.tap() }; sleep(3) }   // the buttons can hide before a slow Mac taps
+        shot("65-video-back")
         XCTAssertTrue(film.exists)
         app.buttons["Video quality"].firstMatch.tap(); sleep(1); app.buttons["Save video on this iPhone"].firstMatch.tap()
         XCTAssertTrue(any("Saved the video").waitForExistence(timeout: 40)); XCTAssertTrue(film.exists, "what plays plays on")

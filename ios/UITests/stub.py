@@ -6,6 +6,7 @@ import re
 import socket
 import threading
 import time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -42,7 +43,8 @@ LONG = {"longsong001": {**SONGS["keepsong001"], "id": "longsong001", "title": "L
         # the connection dies after twelve seconds of it
         "brokensong1": {**SONGS["keepsong001"], "id": "brokensong1", "title": "Cut Short", "artist": "Somebody Else", "seconds": 600}}
 ALL = SONGS | GENRE | LONG
-CHUNK, SCREENS = 6, {240: (426, 200000), 360: (640, 500000), 720: (1280, 1500000), 1080: (1920, 4000000)}
+CHUNK, SCREENS = 260 * 1024 / 44100, {   # one sound piece is 260 AAC frames
+    240: (426, 200000), 360: (640, 500000), 720: (1280, 1500000), 1080: (1920, 4000000)}
 
 
 VIDEO = (FIXTURES / "v.mp4").read_bytes()
@@ -135,6 +137,29 @@ def thumbnails(base, song):
     return {"thumbnails": [{"url": url, "width": s, "height": s} for s in (60, 544)]}
 
 
+def later(names, name, n, seconds):
+    """A piece of a stream in its nth round, so a short one can go round without a break, as in a real long stream."""
+    out, ticks = bytearray((FIXTURES / f"{name}.ts").read_bytes()), round(n * seconds * 90000)
+    whole = b"".join((FIXTURES / f"{f}.ts").read_bytes() for f in names)   # packets are counted on over the rounds
+    count = Counter((whole[p + 1] & 31, whole[p + 2]) for p in range(0, len(whole), 188) if whole[p + 3] & 0x10)
+    def stamp(i):
+        b = out[i:i + 5]
+        t = ((b[0] >> 1 & 7) << 30 | b[1] << 22 | (b[2] >> 1) << 15 | b[3] << 7 | b[4] >> 1) + ticks
+        out[i:i + 5] = bytes([b[0] & 0xF1 | (t >> 30 & 7) << 1, t >> 22 & 255, (t >> 15 & 127) << 1 | 1, t >> 7 & 255, (t & 127) << 1 | 1])
+    for p in range(0, len(out), 188):
+        i = p + 4
+        out[p + 3] = out[p + 3] & 0xF0 | (out[p + 3] + n * count[out[p + 1] & 31, out[p + 2]]) & 15
+        if out[p + 3] & 0x20:
+            if out[i] and out[i + 1] & 0x10:
+                clock = (int.from_bytes(out[i + 2:i + 6], "big") << 1 | out[i + 6] >> 7) + ticks
+                out[i + 2:i + 7] = (clock >> 1 & 0xFFFFFFFF).to_bytes(4, "big") + bytes([(clock & 1) << 7 | out[i + 6] & 127])
+            i += 1 + out[i]
+        if out[p + 1] & 0x40 and out[p + 3] & 0x10 and out[i:i + 3] == b"\0\0\1":
+            for k in range({2: 1, 3: 2}.get(out[i + 7] >> 6, 0)):
+                stamp(i + 9 + 5 * k)
+    return bytes(out)
+
+
 def hls(base, song, name):
     """YouTube's streaming list: the sound, which goes round in one short piece, and the picture in several sizes."""
     at = f"{base}/hls/{song['id']}"
@@ -147,10 +172,10 @@ def hls(base, song, name):
         pieces = [(CHUNK, f"a.ts?n={n}") for n in range(round(song["seconds"] / CHUNK))]
     else:
         found = re.findall(r"#EXTINF:([\d.]+),\s+(\S+)", (FIXTURES / "v.m3u8").read_text())
-        pieces = [(float(s), f) for _ in range(song["seconds"] // 44 + 1) for s, f in found]
+        pieces = [(float(s), f"{f}?n={n}") for n in range(song["seconds"] // 43 + 1) for s, f in found]
     out = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-TARGETDURATION:20"]
-    for n, (seconds, file) in enumerate(pieces):
-        out += (["#EXT-X-DISCONTINUITY"] if n and (name == "sound" or file == "v0.ts") else []) + [f"#EXTINF:{seconds:.3f},", f"{at}/{file}"]
+    for seconds, file in pieces:
+        out += [f"#EXTINF:{seconds:.6f},", f"{at}/{file}"]
     return "\n".join(out + ["#EXT-X-ENDLIST"]) + "\n"
 
 
@@ -379,7 +404,8 @@ class Handler(BaseHTTPRequestHandler):
             if stream[1] == "brokensong1" and int(query.get("n", 0)) >= 2:
                 return self.send_error(404)
             if stream[3] == "ts":
-                return self.reply((FIXTURES / f"{stream[2]}.ts").read_bytes(), "video/mp2t")
+                n = int(query.get("n", 0))
+                return self.reply(later(["a"], "a", n, CHUNK) if stream[2] == "a" else later(["v0", "v1", "v2"], stream[2], n, 43), "video/mp2t")
             self.reply(hls(f"http://localhost:{self.server.server_port}", ALL[stream[1]], stream[2]).encode(), "application/vnd.apple.mpegurl")
         elif url.path == "/videoplayback" and query.get("id") in ALL:
             self.media(query)

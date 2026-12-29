@@ -21,6 +21,7 @@ final class Library {
     @ObservationIgnored private var guest: Set<String> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var adopted = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var failures: [String: (count: Int, next: Date)] = [:]
     /// The playlist a just copied song came from, offered as a whole.
@@ -781,8 +782,11 @@ final class Library {
 
     /// Starts waiting downloads, a few at a time. Each one that ends starts the next, also in the background.
     private func download() async {
-        let running = await Downloads.shared.running()
-        for id in running where arriving[id] == nil && urgent[id] == nil && saved.wanted.contains(id) { arriving[id] = 0 }
+        // Downloads iOS went on with while Keeps was closed. Only asked at the start: iOS still lists one that just failed, and it would be waited for forever.
+        if !adopted {
+            adopted = true
+            for id in await Downloads.shared.running() where arriving[id] == nil && urgent[id] == nil && failures[id] == nil && saved.wanted.contains(id) { arriving[id] = 0 }
+        }
         let waiting = saved.tracks.filter {
             saved.wanted.contains($0.id) && !here.contains($0.id) && arriving[$0.id] == nil && urgent[$0.id] == nil && (failures[$0.id]?.next ?? .distantPast) <= Date()
         }.sorted { $0.added > $1.added }
