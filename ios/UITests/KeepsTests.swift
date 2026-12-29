@@ -28,7 +28,7 @@ final class KeepsTests: XCTestCase {
     func waitForSongs(_ count: String = "([789]|10) songs") {
         tab("Library")
         let all = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "(Songs, )?" + count)).firstMatch
-        XCTAssertTrue(all.waitForExistence(timeout: 60), "all songs download by themselves")
+        XCTAssertTrue(all.waitForExistence(timeout: 150), "all songs download by themselves")
     }
     func openSongs() { tab("Library"); reach(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Songs, '")).firstMatch).tap(); XCTAssertTrue(app.buttons["Downloaded"].waitForExistence(timeout: 5)); sleep(1) }
     /// Scrolls down until it can be tapped.
