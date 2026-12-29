@@ -461,6 +461,7 @@ final class KeepsTests: XCTestCase {
         go.tap(); sleep(4); shot("72-moving")
         app.navigationBars.buttons.firstMatch.tap(); sleep(1); app.buttons["Your year"].firstMatch.tap(); sleep(4)
         for n in 0..<7 { shot("7\(n + 3)-year"); if n < 6 { app.swipeLeft(); sleep(2) } }
+        if !app.buttons["Share"].waitForExistence(timeout: 5) { app.swipeLeft(); sleep(2) }   // a slow Mac can lose one swipe
         XCTAssertTrue(any("Harbour Lights").exists); XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10))
         app.buttons["Close your year"].tap(); sleep(1); app.buttons["Done"].firstMatch.tap(); sleep(1)
         tab("Library")
@@ -515,7 +516,9 @@ final class KeepsTests: XCTestCase {
     func testRealSignInPage() {
         app = XCUIApplication(); app.launch(); sleep(2)
         app.tabBars.buttons["Discover"].firstMatch.tap(); sleep(2)
-        app.buttons["Connect YouTube"].tap(); sleep(12); shot("46-google-sign-in")
+        app.buttons["Connect YouTube"].tap()
+        let there = app.webViews.textFields.firstMatch.waitForExistence(timeout: 60); sleep(2); shot("46-google-sign-in")
+        XCTAssertTrue(there, "Google's sign-in page is there")
     }
 
     /// The real YouTube Music: search, an artist, an album. Skipped when it does not answer the test computer.

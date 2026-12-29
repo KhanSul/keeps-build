@@ -1,6 +1,6 @@
 # The app and any test parts, on whichever kind of Mac is free. Edit the list, then push to the branch "rest".
 name: Rest
-on: { push: { branches: [rest, again] } }   # "again" is for single tests, beside a full run
+on: { push: { branches: [rest, again, third] } }   # "again" is for single tests, beside a full run
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
@@ -26,8 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-26-intel]   # macos-26-intel when these are all taken
-        tests: ["testListening testPinkAndToys", "testCoversAndProfile testCopiedLink testBrokenStream testPlayNextAndLast", "testAlbumAndHistory testFavoritesAndSwipe testInstant", "testAWholePlaylist testVideo testTasteAndMix testBackgroundCarriesOn testBScrolling", "testYouTubeAccount testSoundCloud testMove testSpotify testRealSignInPage testRealSearch testZIcon"]
+        on: [macos-26, macos-26-intel]
+        tests: ["testSoundCloud testMove", "testRealSignInPage testFavoritesAndSwipe"]
     steps:
       - uses: actions/checkout@v4
       - run: |
